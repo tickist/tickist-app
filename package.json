@@ -54,7 +54,8 @@
     "db:backup:prune": "node tools/backup/prune.mjs",
     "email-monitor:test": "node --test tools/email-monitor/*.test.mjs",
     "email-monitor:test:db": "bash tools/email-monitor/test-db.sh",
-    "time-tracking:test:db": "bash tools/time-tracking/test-db.sh"
+    "time-tracking:test:db": "bash tools/time-tracking/test-db.sh",
+    "security:test:db": "bash tools/security/test-db.sh"
   },
   "private": true,
   "dependencies": {

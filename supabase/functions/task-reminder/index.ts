@@ -4,7 +4,6 @@ import {
   cleanDisplayText,
   requireEnv,
   requireSupabaseSecretKey,
-  toSha256Hex,
 } from "../_shared/common.ts";
 
 interface ReminderPayload {
@@ -21,7 +20,7 @@ const MAX_MESSAGE_LENGTH = 1000;
 const MAX_TASK_NAME_IN_MESSAGE = 200;
 const DEDUPE_WINDOW_SECONDS = 60;
 const CUSTOM_MESSAGE_WINDOW_SECONDS = 10 * 60;
-const CUSTOM_MESSAGE_MARKER_PREFIX = "task-message:";
+const SENDER_EVENTS_PER_HOUR = 120;
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -97,16 +96,27 @@ serve(async (req) => {
     return jsonResponse(404, { error: "Task not found", request_id: requestId });
   }
 
-  let isActorAllowed = task.owner_id === user.id;
-  if (!isActorAllowed && task.project_id) {
-    const { data: membership } = await supabase
-      .from("project_members")
-      .select("user_id")
-      .eq("project_id", task.project_id)
-      .eq("user_id", user.id)
-      .eq("status", "accepted")
+  // A task in a project needs current access to that project, even for its
+  // owner: a removed collaborator keeps owning the tasks they wrote there.
+  let isActorAllowed = !task.project_id && task.owner_id === user.id;
+  if (task.project_id) {
+    const { data: project } = await supabase
+      .from("projects")
+      .select("owner_id")
+      .eq("id", task.project_id)
       .maybeSingle();
-    isActorAllowed = Boolean(membership);
+    if (project?.owner_id === user.id) {
+      isActorAllowed = true;
+    } else {
+      const { data: membership } = await supabase
+        .from("project_members")
+        .select("user_id")
+        .eq("project_id", task.project_id)
+        .eq("user_id", user.id)
+        .eq("status", "accepted")
+        .maybeSingle();
+      isActorAllowed = Boolean(membership);
+    }
   }
   if (!isActorAllowed) {
     return jsonResponse(403, { error: "Forbidden", request_id: requestId });
@@ -120,9 +130,6 @@ serve(async (req) => {
       ? `Task "${taskName}" was completed`
       : `Update on task "${taskName}".`;
   const title = `Task ${event}`;
-  const duplicateSince = new Date(
-    Date.now() - DEDUPE_WINDOW_SECONDS * 1000
-  ).toISOString();
   const recipientIds = await resolveRecipientIds(
     supabase,
     task.owner_id,
@@ -133,54 +140,71 @@ serve(async (req) => {
     return jsonResponse(200, { ok: true, skipped: true });
   }
 
-  const { data: duplicateRows, error: duplicateError } = await supabase
-    .from("notifications")
-    .select("id")
-    .in("recipient_id", recipientIds)
-    .eq("type", "task-event")
-    .eq("title", title)
-    .eq("description", message)
-    .gte("created_at", duplicateSince)
-    .limit(1);
+  // Repeats of the same sender's event for the same task are dropped. The
+  // check reads only the sender's own ledger entries, never other people's
+  // notifications, so it reveals nothing about what they received.
+  const { data: firstEvent, error: duplicateError } = await supabase.rpc(
+    "consume_rate_limit",
+    {
+      p_kind: "task-event-dedupe",
+      p_actor_id: user.id,
+      p_subject: `${task.id}:${event}`,
+      p_actor_limit: null,
+      p_subject_limit: 1,
+      p_window: `${DEDUPE_WINDOW_SECONDS} seconds`,
+    },
+  );
   if (duplicateError) {
-    console.error("[task-reminder] Failed dedupe lookup", {
+    console.error("[task-reminder] Failed dedupe check", {
       requestId,
       error: duplicateError,
     });
     return jsonResponse(500, { error: "Internal server error", request_id: requestId });
   }
-  if (duplicateRows && duplicateRows.length > 0) {
+  if (firstEvent !== true) {
     return jsonResponse(200, { ok: true, deduplicated: true });
   }
 
-  // A caller-supplied message is limited per sender and task regardless of
-  // its text. The marker is an opaque hash, so it reveals no identifiers.
-  const customMessageMarker = messageInput
-    ? CUSTOM_MESSAGE_MARKER_PREFIX +
-      (await toSha256Hex(`${task.id}:${user.id}`)).slice(0, 32)
-    : null;
-  if (customMessageMarker) {
-    const { data: recentCustomRows, error: recentCustomError } = await supabase
-      .from("notifications")
-      .select("id")
-      .in("recipient_id", recipientIds)
-      .eq("type", "task-event")
-      .eq("icon", customMessageMarker)
-      .gte(
-        "created_at",
-        new Date(Date.now() - CUSTOM_MESSAGE_WINDOW_SECONDS * 1000).toISOString(),
-      )
-      .limit(1);
-    if (recentCustomError) {
-      console.error("[task-reminder] Failed custom message rate lookup", {
+  // Every sender is limited, and a caller-supplied message is limited per
+  // sender and task regardless of its text. Both are counted in a server-only
+  // ledger, so recipients deleting notifications does not reset them.
+  const limits = [
+    {
+      p_kind: "task-event",
+      p_actor_id: user.id,
+      p_subject: null,
+      p_actor_limit: SENDER_EVENTS_PER_HOUR,
+      p_subject_limit: null,
+      p_window: "1 hour",
+    },
+    ...(messageInput
+      ? [{
+        p_kind: "task-event-message",
+        p_actor_id: user.id,
+        p_subject: task.id,
+        p_actor_limit: null,
+        p_subject_limit: 1,
+        p_window: `${CUSTOM_MESSAGE_WINDOW_SECONDS} seconds`,
+      }]
+      : []),
+  ];
+  for (const limit of limits) {
+    const { data: allowed, error: rateError } = await supabase.rpc(
+      "consume_rate_limit",
+      limit,
+    );
+    if (rateError) {
+      console.error("[task-reminder] Failed rate limit check", {
         requestId,
-        error: recentCustomError,
+        error: rateError,
       });
       return jsonResponse(500, { error: "Internal server error", request_id: requestId });
     }
-    if (recentCustomRows && recentCustomRows.length > 0) {
+    if (allowed !== true) {
       return jsonResponse(429, {
-        error: "Too many custom messages for this task",
+        error: limit.p_kind === "task-event"
+          ? "Too many task notifications"
+          : "Too many custom messages for this task",
         code: "rate_limited",
         request_id: requestId,
       });
@@ -193,7 +217,6 @@ serve(async (req) => {
       title,
       description: message,
       type: "task-event",
-      ...(customMessageMarker ? { icon: customMessageMarker } : {}),
     })),
   );
 

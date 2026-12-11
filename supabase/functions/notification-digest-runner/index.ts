@@ -1,6 +1,7 @@
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient, type User } from 'npm:@supabase/supabase-js@2';
 import {
+  cleanDisplayText,
   getInternalFunctionSecret,
   jsonResponse,
   requireEnv,
@@ -22,6 +23,7 @@ import {
   type CompletedTaskRow,
   type OccurrenceCompletionRow,
   mergeCompletedRows,
+  restrictToRecipientAccess,
 } from './completed-tasks.ts';
 
 type NotificationKey = 'weekly_summary' | 'daily_summary';
@@ -75,10 +77,13 @@ type DateTimePartType =
   | 'hour'
   | 'minute';
 
-// Preferences are read in stable pages so every account is visited; the due
-// check below is cheap, and only due preferences cost a lookup and an email.
+// Preferences are read in keyset pages (id after the last one seen) so every
+// account is visited whatever ids other accounts hold; the due check below is
+// cheap, and only due preferences cost a lookup and an email.
 const PREFERENCE_PAGE_SIZE = 500;
-const MAX_PREFERENCE_PAGES = 40;
+const MAX_PREFERENCE_PAGES = 2000;
+const MAX_TASK_NAME_IN_DIGEST = 120;
+const MAX_PROJECT_NAME_IN_DIGEST = 80;
 // Same fallback as public.time_report_for_user when app_users has no row.
 const DEFAULT_ACCOUNT_TIMEZONE = 'Europe/Warsaw';
 const WEEKDAY_INDEX: Record<string, number> = {
@@ -108,9 +113,10 @@ serve(async (req) => {
   const supabase = createServiceClient(supabaseUrl, supabaseSecretKey);
 
   const data: NotificationPreferenceRow[] = [];
+  let lastId: string | null = null;
+  let complete = false;
   for (let page = 0; page < MAX_PREFERENCE_PAGES; page += 1) {
-    const from = page * PREFERENCE_PAGE_SIZE;
-    const { data: rows, error } = await supabase
+    let query = supabase
       .from('notification_preferences')
       .select(
         'id, user_id, notification_key, channel, enabled, schedule_type, day_of_week, time_of_day, timezone, last_sent_at'
@@ -118,7 +124,11 @@ serve(async (req) => {
       .eq('channel', 'email')
       .eq('enabled', true)
       .order('id', { ascending: true })
-      .range(from, from + PREFERENCE_PAGE_SIZE - 1);
+      .limit(PREFERENCE_PAGE_SIZE);
+    if (lastId) {
+      query = query.gt('id', lastId);
+    }
+    const { data: rows, error } = await query;
 
     if (error || !rows) {
       console.error(
@@ -134,10 +144,19 @@ serve(async (req) => {
       });
     }
 
-    data.push(...(rows as NotificationPreferenceRow[]));
-    if (rows.length < PREFERENCE_PAGE_SIZE) {
+    const pageRows = rows as NotificationPreferenceRow[];
+    data.push(...pageRows);
+    lastId = pageRows.at(-1)?.id ?? lastId;
+    if (pageRows.length < PREFERENCE_PAGE_SIZE) {
+      complete = true;
       break;
     }
+  }
+  if (!complete) {
+    console.error('[notification-digest-runner] Preference scan cap reached', {
+      requestId,
+      scanned: data.length,
+    });
   }
 
   const now = new Date();
@@ -148,82 +167,95 @@ serve(async (req) => {
   for (const preference of data) {
     processed += 1;
 
-    if (!isPreferenceDue(preference, now)) {
-      skipped += 1;
-      continue;
-    }
+    // One account's data must not stop summaries for everyone else.
+    try {
+      if (!isPreferenceDue(preference, now)) {
+        skipped += 1;
+        continue;
+      }
 
-    const { data: authUser, error: authUserError } =
-      await supabase.auth.admin.getUserById(preference.user_id);
-    if (authUserError || !authUser.user) {
-      console.error(
-        '[notification-digest-runner] Failed to resolve auth user',
-        {
+      const { data: authUser, error: authUserError } =
+        await supabase.auth.admin.getUserById(preference.user_id);
+      if (authUserError || !authUser.user) {
+        console.error(
+          '[notification-digest-runner] Failed to resolve auth user',
+          {
+            requestId,
+            preferenceId: preference.id,
+            userId: preference.user_id,
+            error: authUserError,
+          }
+        );
+        skipped += 1;
+        continue;
+      }
+
+      const recipientEmail = authUser.user.email?.trim().toLowerCase() ?? '';
+      if (!recipientEmail) {
+        skipped += 1;
+        continue;
+      }
+
+      const payload = await buildEmailPayload(
+        supabase,
+        preference,
+        authUser.user,
+        now
+      );
+      if (!payload) {
+        skipped += 1;
+        continue;
+      }
+
+      const { error: enqueueError } = await supabase.rpc('enqueue_email', {
+        p_to_email: recipientEmail,
+        p_subject: payload.subject,
+        p_html: payload.html,
+        p_text: payload.text,
+        p_type: preference.notification_key,
+        p_dedupe_key: payload.dedupeKey,
+      });
+
+      if (enqueueError) {
+        console.error('[notification-digest-runner] Failed to enqueue email', {
           requestId,
           preferenceId: preference.id,
           userId: preference.user_id,
-          error: authUserError,
-        }
-      );
-      skipped += 1;
-      continue;
-    }
+          code: enqueueError.code,
+          message: enqueueError.message,
+        });
+        skipped += 1;
+        continue;
+      }
 
-    const recipientEmail = authUser.user.email?.trim().toLowerCase() ?? '';
-    if (!recipientEmail) {
-      skipped += 1;
-      continue;
-    }
+      const { error: updateError } = await supabase
+        .from('notification_preferences')
+        .update({ last_sent_at: now.toISOString() })
+        .eq('id', preference.id);
 
-    const payload = await buildEmailPayload(
-      supabase,
-      preference,
-      authUser.user,
-      now
-    );
-    if (!payload) {
-      skipped += 1;
-      continue;
-    }
+      if (updateError) {
+        console.error(
+          '[notification-digest-runner] Failed to update last_sent_at',
+          {
+            requestId,
+            preferenceId: preference.id,
+            error: updateError,
+          }
+        );
+      }
 
-    const { error: enqueueError } = await supabase.rpc('enqueue_email', {
-      p_to_email: recipientEmail,
-      p_subject: payload.subject,
-      p_html: payload.html,
-      p_text: payload.text,
-      p_type: preference.notification_key,
-      p_dedupe_key: payload.dedupeKey,
-    });
-
-    if (enqueueError) {
-      console.error('[notification-digest-runner] Failed to enqueue email', {
-        requestId,
-        preferenceId: preference.id,
-        userId: preference.user_id,
-        code: enqueueError.code,
-        message: enqueueError.message,
-      });
-      skipped += 1;
-      continue;
-    }
-
-    const { error: updateError } = await supabase
-      .from('notification_preferences')
-      .update({ last_sent_at: now.toISOString() })
-      .eq('id', preference.id);
-
-    if (updateError) {
+      enqueued += 1;
+    } catch (error) {
       console.error(
-        '[notification-digest-runner] Failed to update last_sent_at',
+        '[notification-digest-runner] Failed to process preference',
         {
           requestId,
           preferenceId: preference.id,
-          error: updateError,
+          error: error instanceof Error ? error.message : String(error),
         }
       );
+      skipped += 1;
     }
-
-    enqueued += 1;
   }
 
   return jsonResponse(200, {
@@ -413,7 +445,7 @@ async function fetchRecentCompletedTasks(
   ).toISOString();
   const { data, error } = await supabase
     .from('tasks')
-    .select('id, name, when_complete, project:projects(name)')
+    .select('id, name, when_complete, project:projects(id, name, owner_id)')
     .eq('owner_id', userId)
     .eq('is_done', true)
     .not('when_complete', 'is', null)
@@ -436,7 +468,9 @@ async function fetchRecentCompletedTasks(
   // are stored separately and count as completed work too.
   const { data: occurrences, error: occurrenceError } = await supabase
     .from('task_occurrence_completions')
-    .select('id, completed_at, task:tasks(name, project:projects(name))')
+    .select(
+      'id, completed_at, task:tasks(name, owner_id, project:projects(id, name, owner_id))'
+    )
     .eq('owner_id', userId)
     .gte('completed_at', lowerBound)
     .order('completed_at', { ascending: false })
@@ -449,9 +483,34 @@ async function fetchRecentCompletedTasks(
     );
   }
 
-  return mergeCompletedRows(
+  const visible = restrictToRecipientAccess(
     data as DigestTaskRow[],
-    (occurrences ?? []) as OccurrenceCompletionRow[]
+    (occurrences ?? []) as OccurrenceCompletionRow[],
+    userId,
+    await fetchMemberProjectIds(supabase, userId)
+  );
+  return mergeCompletedRows(visible.tasks, visible.occurrences);
+}
+
+// Accepted memberships of the recipient; on error no shared project is shown.
+async function fetchMemberProjectIds(
+  supabase: ServiceClient,
+  userId: string
+): Promise<Set<string>> {
+  const { data, error } = await supabase
+    .from('project_members')
+    .select('project_id')
+    .eq('user_id', userId)
+    .eq('status', 'accepted');
+  if (error || !data) {
+    console.error('[notification-digest-runner] Failed to fetch memberships', {
+      userId,
+      error,
+    });
+    return new Set();
+  }
+  return new Set(
+    (data as { project_id: string }[]).map((row) => row.project_id)
   );
 }
 
@@ -465,7 +524,7 @@ async function fetchUpcomingTasks(
   ).toISOString();
   const { data, error } = await supabase
     .from('tasks')
-    .select('id, name, finish_date, project:projects(name)')
+    .select('id, name, finish_date, project:projects(id, name, owner_id)')
     .eq('owner_id', userId)
     .eq('is_done', false)
     .eq('is_active', true)
@@ -486,7 +545,12 @@ async function fetchUpcomingTasks(
     return [];
   }
 
-  return data as DigestTaskRow[];
+  return restrictToRecipientAccess(
+    data as DigestTaskRow[],
+    [],
+    userId,
+    await fetchMemberProjectIds(supabase, userId)
+  ).tasks;
 }
 
 function isPreferenceDue(
@@ -704,10 +768,13 @@ function toDigestItems(
   rows: DigestTaskRow[],
   timestampField: 'when_complete' | 'finish_date'
 ): DigestTaskItem[] {
+  // Shared projects carry task and project names written by other users.
   return rows.map((row) => ({
     id: row.id,
-    name: row.name,
-    projectName: getProjectName(row.project),
+    name:
+      cleanDisplayText(row.name ?? '', MAX_TASK_NAME_IN_DIGEST) ||
+      'Untitled task',
+    projectName: cleanProjectName(getProjectName(row.project)),
     timestamp: row[timestampField] ?? null,
   }));
 }
@@ -789,6 +856,13 @@ function getGreetingName(user: User): string {
     return user.email.split('@', 1)[0];
   }
   return 'there';
+}
+
+function cleanProjectName(value: string | null): string | null {
+  const cleaned = value
+    ? cleanDisplayText(value, MAX_PROJECT_NAME_IN_DIGEST)
+    : '';
+  return cleaned.length > 0 ? cleaned : null;
 }
 
 function getProjectName(value: DigestTaskRow['project']): string | null {

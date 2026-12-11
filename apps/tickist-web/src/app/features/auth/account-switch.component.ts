@@ -9,7 +9,8 @@ import { Router } from '@angular/router';
 import { AuthCallbackService } from './auth-callback.service';
 import { SupabaseSessionService } from './supabase-session.service';
 
-// Shown before an email link replaces the account that is already signed in.
+// Shown before an email link signs in: it names the link's account and, when
+// someone is already signed in, says that account will be signed out.
 @Component({
   selector: 'app-account-switch',
   standalone: true,
@@ -27,12 +28,19 @@ import { SupabaseSessionService } from './supabase-session.service';
           id="account-switch-title"
           class="text-2xl font-semibold text-base-content"
         >
-          You are already signed in
+          {{
+            request.currentEmail === null
+              ? 'Continue with this account?'
+              : 'You are already signed in'
+          }}
         </h1>
         <p id="account-switch-description" class="text-sm text-base-content/70">
-          You are signed in as {{ request.currentEmail }}. This link belongs to
-          another account. Continuing signs you out of the current account
-          first.
+          @if (request.linkEmail) { This link signs you in as
+          <strong>{{ request.linkEmail }}</strong
+          >. } @else { This link signs you in to another account. } @if
+          (request.currentEmail !== null) { You are signed in as
+          {{ request.currentEmail }}; continuing signs you out first. } @else {
+          Continue only if you asked for this email. }
         </p>
       </header>
       <div class="flex flex-col gap-3 sm:flex-row sm:justify-end">
@@ -42,7 +50,7 @@ import { SupabaseSessionService } from './supabase-session.service';
           [disabled]="busy()"
           (click)="stay()"
         >
-          Stay signed in
+          {{ request.currentEmail === null ? 'Cancel' : 'Stay signed in' }}
         </button>
         <button
           type="button"
@@ -50,7 +58,9 @@ import { SupabaseSessionService } from './supabase-session.service';
           [disabled]="busy()"
           (click)="switchAccount()"
         >
-          Sign out and continue
+          {{
+            request.currentEmail === null ? 'Continue' : 'Sign out and continue'
+          }}
         </button>
       </div>
     </section>
@@ -74,7 +84,9 @@ export class AccountSwitchComponent implements OnInit {
 
   protected async stay(): Promise<void> {
     this.callback.cancelAccountSwitch();
-    await this.router.navigateByUrl('/app', { replaceUrl: true });
+    await this.router.navigateByUrl(this.session.user() ? '/app' : '/auth', {
+      replaceUrl: true,
+    });
   }
 
   protected async switchAccount(): Promise<void> {

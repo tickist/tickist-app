@@ -14,14 +14,18 @@
     <section class="oauth-card__client">
       <strong>{{ authorization.client.name }}</strong>
       <span>{{ authorization.client.uri }}</span>
+      <small>Name and address chosen by the application, not verified.</small>
+    </section>
+    <section>
+      <h2>Access is sent to</h2>
+      <code>{{ redirectTarget(authorization.redirect_uri) }}</code>
     </section>
     <section>
       <h2>Requested access</h2>
       <p>
-        The application may read and change projects, tasks, and tags according
-        to these scopes:
+        The application may read and change your projects, tasks, tags, and time
+        entries.
       </p>
-      <code>{{ authorization.scope }}</code>
     </section>
     <p class="oauth-card__warning">
       Only approve clients you trust. You can revoke access later in settings.

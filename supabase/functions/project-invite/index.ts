@@ -25,6 +25,7 @@ interface MemberRow {
   status: "pending" | "accepted" | "declined";
   invited_at: string | null;
   declined_at: string | null;
+  invited_email?: string | null;
 }
 
 interface InvitationRow {
@@ -35,6 +36,9 @@ const MAX_EMAIL_LENGTH = 254;
 const MAX_PROJECT_NAME_IN_MESSAGE = 120;
 const MAX_STORED_PROJECT_NAME = 200;
 const ACTOR_INVITES_PER_HOUR = 20;
+const ACTOR_INVITES_PER_DAY = 50;
+const MIN_RESPONSE_MS = 1500;
+const RECIPIENT_INVITES_PER_DAY = 5;
 const HOUR_MS = 60 * 60 * 1000;
 const INVITEE_COOLDOWN_MS = 24 * HOUR_MS;
 const PENDING_INVITE_LIFETIME_MS = 30 * 24 * HOUR_MS;
@@ -143,6 +147,18 @@ serve(async (req) => {
     return jsonResponse(403, { error: "Forbidden", request_id: requestId });
   }
 
+  // Known and unknown addresses do different amounts of work; every answer
+  // from here on waits until the same minimum time has passed, so response
+  // time does not reveal whether an address has an account.
+  const startedAt = Date.now();
+  const answer = async (response: Response): Promise<Response> => {
+    const remaining = MIN_RESPONSE_MS - (Date.now() - startedAt);
+    if (remaining > 0) {
+      await new Promise((resolve) => setTimeout(resolve, remaining));
+    }
+    return response;
+  };
+
   const actorEmail = actor.email?.trim().toLowerCase() ?? null;
   if (actorEmail && actorEmail === email) {
     return jsonResponse(400, {
@@ -153,24 +169,35 @@ serve(async (req) => {
   }
 
   // Applied before the account lookup so the limit behaves the same for known
-  // and unknown addresses.
-  const { count: recentInviteCount, error: rateError } = await supabase
-    .from("project_invitations")
-    .select("project_id, projects!inner(owner_id)", {
-      count: "exact",
-      head: true,
-    })
-    .eq("projects.owner_id", actor.id)
-    .gt("invited_at", new Date(Date.now() - HOUR_MS).toISOString());
-  if (rateError) {
-    console.error("[project-invite] Failed to check invitation rate", {
-      requestId,
-      error: rateError,
-    });
-    return jsonResponse(500, { error: "Internal server error", request_id: requestId });
-  }
-  if ((recentInviteCount ?? 0) >= ACTOR_INVITES_PER_HOUR) {
-    return rateLimitedResponse(requestId);
+  // and unknown addresses. Counted in a server-only ledger, so cancelling
+  // invitations does not reset it.
+  // The daily cap keeps one account's invitations well under the shared
+  // email budget.
+  for (const [kind, limit, window] of [
+    ["project-invite", ACTOR_INVITES_PER_HOUR, "1 hour"],
+    ["project-invite-daily", ACTOR_INVITES_PER_DAY, "1 day"],
+  ] as const) {
+    const { data: actorAllowed, error: rateError } = await supabase.rpc(
+      "consume_rate_limit",
+      {
+        p_kind: kind,
+        p_actor_id: actor.id,
+        p_subject: null,
+        p_actor_limit: limit,
+        p_subject_limit: null,
+        p_window: window,
+      },
+    );
+    if (rateError) {
+      console.error("[project-invite] Failed to check invitation rate", {
+        requestId,
+        error: rateError,
+      });
+      return jsonResponse(500, { error: "Internal server error", request_id: requestId });
+    }
+    if (actorAllowed !== true) {
+      return rateLimitedResponse(requestId);
+    }
   }
 
   const { data: invitedUserId, error: lookupError } = await supabase.rpc(
@@ -200,7 +227,7 @@ serve(async (req) => {
   if (knownUserId) {
     const { data: existing, error: existingError } = await supabase
       .from("project_members")
-      .select("status, invited_at, declined_at")
+      .select("status, invited_at, declined_at, invited_email")
       .eq("project_id", typedProject.id)
       .eq("user_id", knownUserId)
       .maybeSingle();
@@ -214,13 +241,18 @@ serve(async (req) => {
     existingMember = existing as MemberRow | null;
   }
 
-  // The owner already sees accepted members, so this discloses nothing new.
+  // A member the owner invited by this same address is reported as such; a
+  // member added directly gets the neutral answer, so guessing addresses does
+  // not confirm a collaborator's email.
   if (existingMember?.status === "accepted") {
-    return jsonResponse(200, {
-      ok: true,
-      code: "already_member",
-      request_id: requestId,
-    });
+    if (existingMember.invited_email?.trim().toLowerCase() === email) {
+      return await answer(jsonResponse(200, {
+        ok: true,
+        code: "already_member",
+        request_id: requestId,
+      }));
+    }
+    return await answer(inviteProcessedResponse(requestId));
   }
 
   const now = Date.now();
@@ -263,7 +295,7 @@ serve(async (req) => {
   }
 
   if (!knownUserId) {
-    return inviteProcessedResponse(requestId);
+    return await answer(inviteProcessedResponse(requestId));
   }
 
   // A current invitation is not resent, and an address invited or declined
@@ -275,7 +307,32 @@ serve(async (req) => {
       (isWithin(existingMember.invited_at, INVITEE_COOLDOWN_MS, now) ||
         isWithin(existingMember.declined_at, INVITEE_COOLDOWN_MS, now)))
   ) {
-    return inviteProcessedResponse(requestId);
+    return await answer(inviteProcessedResponse(requestId));
+  }
+
+  // Survives cancellation: one invitation email per project and recipient a
+  // day, and a few per recipient a day across all projects. The owner gets the
+  // same answer either way.
+  const { data: recipientAllowed, error: recipientRateError } = await supabase.rpc(
+    "consume_rate_limit",
+    {
+      p_kind: "project-invite-email",
+      p_actor_id: knownUserId,
+      p_subject: typedProject.id,
+      p_actor_limit: RECIPIENT_INVITES_PER_DAY,
+      p_subject_limit: 1,
+      p_window: "1 day",
+    },
+  );
+  if (recipientRateError) {
+    console.error("[project-invite] Failed to check recipient rate", {
+      requestId,
+      error: recipientRateError,
+    });
+    return jsonResponse(500, { error: "Internal server error", request_id: requestId });
+  }
+  if (recipientAllowed !== true) {
+    return await answer(inviteProcessedResponse(requestId));
   }
 
   const { data: invitation, error: upsertError } = await supabase.from("project_members").upsert(
@@ -334,7 +391,7 @@ serve(async (req) => {
     });
   }
 
-  return inviteProcessedResponse(requestId);
+  return await answer(inviteProcessedResponse(requestId));
 });
 
 function isWithin(timestamp: string | null | undefined, windowMs: number, now: number): boolean {

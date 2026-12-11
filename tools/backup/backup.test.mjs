@@ -10,7 +10,10 @@ import {
   verifyChecksumFile,
 } from './archive-crypto.mjs';
 import { assertEncryptionKey, resolveProjectTarget } from './backup.mjs';
-import { backupStorageObjects } from './storage-backup.mjs';
+import {
+  backupStorageObjects,
+  parseStorageObjectsFromDump,
+} from './storage-backup.mjs';
 
 test('encrypted backup round trip is authenticated', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'tickist-crypto-test-'));
@@ -53,12 +56,25 @@ test('checksum verification rejects a changed archive', async () => {
   }
 });
 
-test('storage backup downloads nested objects without trusting paths', async () => {
+test('storage backup reads exact names from the dump and survives hostile names', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'tickist-storage-test-'));
   const files = new Map([
     ['root.png', Buffer.from('root image')],
     ['users/avatar.png', Buffer.from('nested image')],
+    ['users/a?b#c%25.png', Buffer.from('odd name')],
   ]);
+  const storageDumpSql = [
+    'SET statement_timeout = 0;',
+    'COPY "storage"."objects" ("id", "bucket_id", "name", "created_at", "metadata") FROM stdin;',
+    'root-id\tavatars\troot.png\t2026-01-01 00:00:00+00\t{"mimetype": "image/png"}',
+    'nested-id\tavatars\tusers/avatar.png\t2026-01-01 00:00:00+00\t\\N',
+    'odd-id\tavatars\tusers/a?b#c%25.png\t2026-01-01 00:00:00+00\t\\N',
+    'unsafe-id\tavatars\tusers/../other/avatar.png\t2026-01-01 00:00:00+00\t\\N',
+    'missing-id\tavatars\tusers/MISSING\\tname.png\t2026-01-01 00:00:00+00\t\\N',
+    '\\.',
+    '',
+  ].join('\n');
+  const requested = [];
   const fakeClient = {
     storage: {
       listBuckets: async () => ({
@@ -66,44 +82,42 @@ test('storage backup downloads nested objects without trusting paths', async () 
         error: null,
       }),
       from: () => ({
-        list: async (prefix) =>
-          !prefix
-            ? {
-                data: [
-                  { id: 'root-id', name: 'root.png', metadata: {} },
-                  { id: null, name: 'users', metadata: null },
-                ],
-                error: null,
-              }
-            : {
-                data: [
-                  { id: 'nested-id', name: 'avatar.png', metadata: {} },
-                  { id: 'unsafe-id', name: '../other/avatar.png', metadata: {} },
-                ],
-                error: null,
-              },
-        download: async (name) => ({
-          data: new Blob([files.get(name)]),
-          error: null,
-        }),
+        list: async () => {
+          throw new Error('Folders must not be listed through the API.');
+        },
+        download: async (encodedName) => {
+          requested.push(encodedName);
+          const file = files.get(decodeURIComponent(encodedName));
+          return file
+            ? { data: new Blob([file]), error: null }
+            : { data: null, error: { message: 'Object not found' } };
+        },
       }),
     },
   };
   try {
     const manifest = await backupStorageObjects({
       outputRoot: root,
+      storageDumpSql,
       client: fakeClient,
       log: () => undefined,
     });
     assert.deepEqual(manifest.objects.map((item) => item.name).sort(), [
       'root.png',
+      'users/a?b#c%25.png',
       'users/avatar.png',
     ]);
+    assert.ok(requested.includes('users/a%3Fb%23c%2525.png'));
     assert.deepEqual(manifest.skippedObjects, [
       {
         bucketId: 'avatars',
         name: 'users/../other/avatar.png',
         reason: 'unsafe_name',
+      },
+      {
+        bucketId: 'avatars',
+        name: 'users/MISSING\tname.png',
+        reason: 'download_failed',
       },
     ]);
     for (const object of manifest.objects) {
@@ -115,6 +129,13 @@ test('storage backup downloads nested objects without trusting paths', async () 
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('storage dump parsing rejects a dump without storage objects', () => {
+  assert.throws(
+    () => parseStorageObjectsFromDump('SET statement_timeout = 0;\n'),
+    /no storage.objects data/
+  );
 });
 
 test('backup target binds API and database credentials to one project', () => {

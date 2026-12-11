@@ -127,7 +127,16 @@ export class SupabaseAuthService {
       throw new Error('Current password is incorrect.');
     }
 
-    await this.updatePassword(payload.newPassword);
+    // Supabase Auth verifies current_password itself, so the browser check
+    // above is not the only barrier for a holder of the access token.
+    const { error } = await client.auth.updateUser({
+      password: payload.newPassword,
+      current_password: payload.currentPassword,
+    });
+
+    if (error) {
+      throw error;
+    }
   }
 
   async updateProfileMetadata(patch: {

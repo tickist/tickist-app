@@ -151,10 +151,25 @@ describe('SupabaseAuthService changePasswordWithCurrentPassword', () => {
     });
     expect(updateUserMock).toHaveBeenCalledWith({
       password: 'Updated123!',
+      current_password: 'Current123!',
     });
     expect(signInWithPasswordMock.mock.invocationCallOrder[0]).toBeLessThan(
       updateUserMock.mock.invocationCallOrder[0]
     );
+  });
+
+  it('rejects when Supabase Auth refuses the current password', async () => {
+    signInWithPasswordMock.mockResolvedValue({ error: null });
+    updateUserMock.mockResolvedValue({
+      error: new Error('Current password required when setting new password.'),
+    });
+
+    await expect(
+      service.changePasswordWithCurrentPassword({
+        currentPassword: 'Current123!',
+        newPassword: 'Updated123!',
+      })
+    ).rejects.toThrow('Current password required');
   });
 
   it('does not clear the session when current password verification fails', async () => {

@@ -405,6 +405,10 @@ async function createBackup() {
       supabaseUrl,
       serviceRoleKey,
       outputRoot: storageRoot,
+      storageDumpSql: await readFile(
+        path.join(payloadRoot, 'storage/data.sql'),
+        'utf8'
+      ),
     });
     const manifest = {
       format: 'tickist-backup',

@@ -6,6 +6,8 @@ Tickist provides a local, encrypted logical backup workflow for Supabase disaste
 
 Every archive contains application roles, schemas and data, Supabase migration history, explicit Auth schema and data including password hashes, Storage schema and metadata, every physical Storage object, and a manifest with per-file and per-object SHA-256 checksums.
 
+Storage objects are enumerated from the `storage.objects` rows of the archive's own Storage dump, not by listing folders through the Storage API, whose prefix match ignores case and treats `_` as a wildcard. Each name is percent-encoded per path segment for the download. An object with a `.` or `..` segment, or one that still fails to download after three attempts, is recorded in the manifest's `skippedObjects` with its reason instead of aborting the backup.
+
 The archive does not contain Supabase platform settings outside Postgres: Edge Function secrets, the project JWT secret, OAuth and SMTP configuration, or Dashboard settings. Keep those separately in a secret manager.
 
 ## Encryption and configuration

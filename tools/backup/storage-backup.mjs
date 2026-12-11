@@ -3,8 +3,6 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createClient } from '@supabase/supabase-js';
 
-const PAGE_SIZE = 1000;
-const MAX_PREFIXES_PER_BUCKET = 100_000;
 const DOWNLOAD_ATTEMPTS = 3;
 
 function failOnError(error, context) {
@@ -30,33 +28,68 @@ async function withRetry(operation, context) {
   );
 }
 
-async function listBucketObjects(client, bucketId) {
-  const objects = [];
-  const prefixes = [''];
-  const visited = new Set();
-  while (prefixes.length) {
-    if (visited.size >= MAX_PREFIXES_PER_BUCKET) {
-      throw new Error(`Storage prefix safety limit exceeded for ${bucketId}.`);
+const COPY_ESCAPES = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' };
+
+function unescapeCopyValue(value) {
+  if (value === '\\N') return null;
+  return value.replace(
+    /\\(x[0-9a-fA-F]{1,2}|[0-7]{1,3}|.)/g,
+    (_match, code) => {
+      if (code[0] === 'x')
+        return String.fromCharCode(parseInt(code.slice(1), 16));
+      if (/^[0-7]/.test(code)) return String.fromCharCode(parseInt(code, 8));
+      return COPY_ESCAPES[code] ?? code;
     }
-    const prefix = prefixes.shift();
-    if (visited.has(prefix)) continue;
-    visited.add(prefix);
-    for (let offset = 0; ; offset += PAGE_SIZE) {
-      const { data, error } = await client.storage.from(bucketId).list(prefix, {
-        limit: PAGE_SIZE,
-        offset,
-        sortBy: { column: 'name', order: 'asc' },
-      });
-      failOnError(error, `Could not list storage bucket ${bucketId}`);
-      for (const item of data ?? []) {
-        const objectName = prefix ? `${prefix}/${item.name}` : item.name;
-        if (item.id) objects.push({ ...item, name: objectName });
-        else prefixes.push(objectName);
-      }
-      if ((data ?? []).length < PAGE_SIZE) break;
-    }
+  );
+}
+
+// Exact object names come from the storage.objects rows of the database dump.
+// Listing folders through the Storage API matches prefixes case-insensitively
+// and with wildcards, and users choose how many folders they create.
+export function parseStorageObjectsFromDump(sql) {
+  const lines = sql.split('\n');
+  const start = lines.findIndex((line) =>
+    line.startsWith('COPY "storage"."objects" (')
+  );
+  if (start === -1) {
+    throw new Error('The storage dump has no storage.objects data.');
   }
-  return objects;
+  const columns = /\((.*)\) FROM stdin;$/
+    .exec(lines[start])?.[1]
+    ?.split(', ')
+    .map((column) => column.replace(/^"|"$/g, ''));
+  if (!columns?.includes('bucket_id') || !columns.includes('name')) {
+    throw new Error('The storage.objects dump has an unexpected header.');
+  }
+  const objects = [];
+  for (const line of lines.slice(start + 1)) {
+    if (line === '\\.') return objects;
+    const values = line.split('\t').map(unescapeCopyValue);
+    const row = Object.fromEntries(
+      columns.map((column, index) => [column, values[index] ?? null])
+    );
+    let metadata = null;
+    try {
+      metadata = row.metadata ? JSON.parse(row.metadata) : null;
+    } catch {
+      metadata = null;
+    }
+    objects.push({
+      bucketId: row.bucket_id,
+      name: row.name,
+      metadata,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+      last_accessed_at: row.last_accessed_at,
+    });
+  }
+  throw new Error('The storage.objects dump is not terminated.');
+}
+
+// Storage builds the download URL from the name as given, so `?`, `#` and
+// `%` must be encoded or they would address a different object.
+function downloadPath(name) {
+  return name.split('/').map(encodeURIComponent).join('/');
 }
 
 // URL handling normalises `.` and `..` segments away, so such a name could
@@ -67,9 +100,11 @@ export async function backupStorageObjects({
   supabaseUrl,
   serviceRoleKey,
   outputRoot,
+  storageDumpSql,
   client: providedClient,
   log = console.log,
 }) {
+  const dumpedObjects = parseStorageObjectsFromDump(storageDumpSql);
   const client =
     providedClient ??
     createClient(supabaseUrl, serviceRoleKey, {
@@ -101,7 +136,9 @@ export async function backupStorageObjects({
       createdAt: bucket.created_at ?? null,
       updatedAt: bucket.updated_at ?? null,
     });
-    const objects = await listBucketObjects(client, bucket.id);
+    const objects = dumpedObjects.filter(
+      (object) => object.bucketId === bucket.id
+    );
     for (const object of objects) {
       if (UNSAFE_OBJECT_NAME.test(object.name)) {
         manifest.skippedObjects.push({
@@ -116,14 +153,25 @@ export async function backupStorageObjects({
         .digest('hex');
       const archivePath = `objects/${archiveId}.bin`;
       const targetPath = path.join(outputRoot, archivePath);
-      const blob = await withRetry(async () => {
-        const { data, error } = await client.storage
-          .from(bucket.id)
-          .download(object.name);
-        failOnError(error, `Could not download ${bucket.id}/${object.name}`);
-        if (!data) throw new Error('Storage download returned no data.');
-        return data;
-      }, `Could not download ${bucket.id}/${object.name}`);
+      let blob;
+      try {
+        blob = await withRetry(async () => {
+          const { data, error } = await client.storage
+            .from(bucket.id)
+            .download(downloadPath(object.name));
+          failOnError(error, `Could not download ${bucket.id}/${object.name}`);
+          if (!data) throw new Error('Storage download returned no data.');
+          return data;
+        }, `Could not download ${bucket.id}/${object.name}`);
+      } catch {
+        // One object must not discard the database and Auth dumps.
+        manifest.skippedObjects.push({
+          bucketId: bucket.id,
+          name: object.name,
+          reason: 'download_failed',
+        });
+        continue;
+      }
       const content = Buffer.from(await blob.arrayBuffer());
       await writeFile(targetPath, content, { flag: 'wx', mode: 0o600 });
       const sha256 = createHash('sha256').update(content).digest('hex');
@@ -149,7 +197,7 @@ export async function backupStorageObjects({
   }
   if (manifest.skippedObjects.length) {
     log(
-      `Storage: skipped ${manifest.skippedObjects.length} object(s) with unsafe names; see manifest.`
+      `Storage: skipped ${manifest.skippedObjects.length} object(s) with unsafe names or failed downloads; see manifest.`
     );
   }
   await writeFile(

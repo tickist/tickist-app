@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SUPABASE_CLIENT } from '../../config/supabase.provider';
-import { AuthCallbackService, tokenSubject } from './auth-callback.service';
+import { AuthCallbackService } from './auth-callback.service';
 import { SupabaseSessionService } from './supabase-session.service';
 
 describe('AuthCallbackService', () => {
@@ -10,6 +10,7 @@ describe('AuthCallbackService', () => {
   let currentUser: { id: string; email: string } | null;
   let setSession: ReturnType<typeof vi.fn>;
   let signOut: ReturnType<typeof vi.fn>;
+  let getUser: ReturnType<typeof vi.fn>;
 
   const session = {
     markPasswordRecoveryPending: vi.fn(),
@@ -18,7 +19,25 @@ describe('AuthCallbackService', () => {
 
   beforeEach(async () => {
     currentUser = null;
-    setSession = vi.fn(async () => ({ error: null }));
+    // Supabase Auth verifies the signature; fixture tokens are valid unless
+    // marked forged, and the resulting session belongs to their subject.
+    getUser = vi.fn(async (accessToken: string) =>
+      accessToken.includes('forged')
+        ? { data: { user: null }, error: { message: 'invalid JWT' } }
+        : {
+            data: {
+              user: {
+                id: subject(accessToken),
+                email: `${subject(accessToken)}@tickist.dev`,
+              },
+            },
+            error: null,
+          }
+    );
+    setSession = vi.fn(async (tokens: { access_token: string }) => ({
+      data: { session: { user: { id: subject(tokens.access_token) } } },
+      error: null,
+    }));
     signOut = vi.fn(async () => ({ error: null }));
     session.markPasswordRecoveryPending.mockClear();
     session.clearSession.mockClear();
@@ -35,6 +54,7 @@ describe('AuthCallbackService', () => {
               getSession: vi.fn(async () => ({
                 data: { session: currentUser ? { user: currentUser } : null },
               })),
+              getUser,
               setSession,
               signOut,
             },
@@ -56,17 +76,34 @@ describe('AuthCallbackService', () => {
     expect(window.location.hash).toBe('#type=recovery');
   });
 
-  it('applies the link session when nobody is signed in and clears the URL', async () => {
+  it('asks a signed-out visitor first, naming the link account, and clears the URL', async () => {
     openLink('/', token('user-1'), 'signup');
 
     await service.consumeCallbackUrl();
 
+    expect(setSession).not.toHaveBeenCalled();
+    expect(window.location.hash).toBe('');
+    expect(service.accountSwitch()).toEqual({
+      currentEmail: null,
+      linkEmail: 'user-1@tickist.dev',
+    });
+
+    await expect(service.continueWithLinkAccount()).resolves.toBe(true);
     expect(setSession).toHaveBeenCalledWith({
       access_token: token('user-1'),
       refresh_token: 'refresh',
     });
-    expect(window.location.hash).toBe('');
     expect(service.accountSwitch()).toBeNull();
+  });
+
+  it('a signed-out visitor who cancels is not signed in', async () => {
+    openLink('/auth/update-password', token('attacker'), 'recovery');
+
+    await service.consumeCallbackUrl();
+    service.cancelAccountSwitch();
+
+    expect(setSession).not.toHaveBeenCalled();
+    expect(session.markPasswordRecoveryPending).not.toHaveBeenCalled();
   });
 
   it('applies a link for the signed-in account without asking', async () => {
@@ -88,6 +125,7 @@ describe('AuthCallbackService', () => {
     expect(setSession).not.toHaveBeenCalled();
     expect(service.accountSwitch()).toEqual({
       currentEmail: 'one@tickist.dev',
+      linkEmail: 'attacker@tickist.dev',
     });
     expect(window.location.hash).toBe('');
   });
@@ -128,25 +166,43 @@ describe('AuthCallbackService', () => {
     expect(setSession).not.toHaveBeenCalled();
   });
 
-  it('does not mark recovery when the link session is rejected', async () => {
-    setSession.mockResolvedValueOnce({ error: { message: 'expired' } });
+  it('asks when a token claims the signed-in account but fails verification', async () => {
+    currentUser = { id: 'user-1', email: 'one@tickist.dev' };
+    openLink('/', token('user-1', 'forged'), 'recovery');
+
+    await service.consumeCallbackUrl();
+
+    expect(getUser).toHaveBeenCalledWith(token('user-1', 'forged'));
+    expect(setSession).not.toHaveBeenCalled();
+    expect(service.accountSwitch()).not.toBeNull();
+  });
+
+  it('signs out instead of keeping a session for another account', async () => {
+    currentUser = { id: 'user-1', email: 'one@tickist.dev' };
+    setSession.mockResolvedValueOnce({
+      data: { session: { user: { id: 'attacker' } } },
+      error: null,
+    });
     openLink('/auth/update-password', token('user-1'), 'recovery');
 
     await service.consumeCallbackUrl();
 
+    expect(signOut).toHaveBeenCalledWith({ scope: 'local' });
+    expect(session.clearSession).toHaveBeenCalledOnce();
     expect(session.markPasswordRecoveryPending).not.toHaveBeenCalled();
   });
-});
 
-describe('tokenSubject', () => {
-  it('reads the top-level sub claim', () => {
-    expect(tokenSubject(token('user-1'))).toBe('user-1');
-  });
+  it('does not mark recovery when the link session is rejected', async () => {
+    setSession.mockResolvedValueOnce({
+      data: { session: null },
+      error: { message: 'expired' },
+    });
+    openLink('/auth/update-password', token('user-1'), 'recovery');
 
-  it('returns null for malformed tokens', () => {
-    expect(tokenSubject('x')).toBeNull();
-    expect(tokenSubject('a.%%%.c')).toBeNull();
-    expect(tokenSubject(`a.${encode({ user: { sub: 'nested' } })}.c`)).toBeNull();
+    await service.consumeCallbackUrl();
+    await expect(service.continueWithLinkAccount()).resolves.toBe(false);
+
+    expect(session.markPasswordRecoveryPending).not.toHaveBeenCalled();
   });
 });
 
@@ -158,15 +214,27 @@ function openLink(path: string, accessToken: string, type: string): void {
   );
 }
 
-function token(sub: string): string {
-  return `header.${encode({ sub, aud: 'authenticated' })}.signature`;
-}
-
-type FixtureClaims = { sub: string; aud: string } | { user: { sub: string } };
-
-function encode(claims: FixtureClaims): string {
-  return btoa(JSON.stringify(claims))
+function token(sub: string, signature = 'signature'): string {
+  const claims = btoa(JSON.stringify({ sub, aud: 'authenticated' }))
     .replace(/\+/g, '-')
     .replace(/\//g, '_')
     .replace(/=+$/, '');
+
+  return `header.${claims}.${signature}`;
+}
+
+function subject(accessToken: string): string {
+  const claims = (accessToken.split('.')[1] ?? '')
+    .replace(/-/g, '+')
+    .replace(/_/g, '/');
+
+  try {
+    const parsed: unknown = JSON.parse(atob(claims));
+
+    return typeof parsed === 'object' && parsed !== null && 'sub' in parsed
+      ? String(parsed.sub)
+      : '';
+  } catch {
+    return '';
+  }
 }

@@ -85,6 +85,26 @@ const hasProjectAccess = async (
     }
   );
 
+// The service-role client bypasses RLS, so a task in a project is changed only
+// while the caller still has access to that project, as tasks_update_collaborator
+// requires (a removed collaborator keeps owning the tasks they wrote there).
+const canChangeOwnTask = async (
+  supabase: ReturnType<typeof getClient>,
+  userId: string,
+  taskId: string
+): Promise<boolean> => {
+  const { data, error } = await supabase
+    .from('tasks')
+    .select('project_id')
+    .eq('id', taskId)
+    .eq('owner_id', userId)
+    .maybeSingle();
+  if (error) return false;
+  if (!data) return true; // The owner-scoped query that follows reports "not found".
+  const projectId = (data as { project_id: string | null }).project_id;
+  return !projectId || (await hasProjectAccess(supabase, userId, projectId));
+};
+
 export const listTasks = async (
   userId: string,
   args: Args
@@ -162,18 +182,22 @@ export const getTask = async (
     .order('position');
 
   // Fetch tags
+  // Tags are private to their owner; the service-role embed must not show
+  // tags other people linked to this task.
   const { data: taskTags } = await supabase
     .from('task_tags')
-    .select('tag_id, tags:tag_id(id, name)')
-    .eq('task_id', taskId);
+    .select('tag_id, tags:tag_id!inner(id, name, owner_id)')
+    .eq('task_id', taskId)
+    .eq('tags.owner_id', userId);
 
   return jsonResult(
     normalizedTask({
       ...task,
       steps: steps ?? [],
-      tags: (taskTags ?? [])
-        .map((tt: Record<string, unknown>) => tt.tags)
-        .filter(Boolean),
+      tags: (taskTags ?? []).flatMap((tt: Record<string, unknown>) => {
+        const tag = tt.tags as { id: string; name: string } | null;
+        return tag ? [{ id: tag.id, name: tag.name }] : [];
+      }),
     })
   );
 };
@@ -238,6 +262,9 @@ export const updateTask = async (
 ): Promise<McpToolResult> => {
   const taskId = args.task_id as string;
   if (!taskId) return errorResult('task_id is required');
+  if (!(await canChangeOwnTask(getClient(), userId, taskId))) {
+    return errorResult('Task not found');
+  }
 
   const updates: Record<string, unknown> = {
     modification_date: new Date().toISOString(),
@@ -310,6 +337,9 @@ export const completeTask = async (
 ): Promise<McpToolResult> => {
   const taskId = args.task_id as string;
   if (!taskId) return errorResult('task_id is required');
+  if (!(await canChangeOwnTask(getClient(), userId, taskId))) {
+    return errorResult('Task not found');
+  }
 
   const isDone = args.is_done !== undefined ? Boolean(args.is_done) : true;
 
@@ -393,6 +423,9 @@ export const suspendTask = async (
   args: Args
 ): Promise<McpToolResult> => {
   const taskId = args.task_id as string;
+  if (!(await canChangeOwnTask(getClient(), userId, taskId))) {
+    return errorResult('Task not found');
+  }
   const until = typeof args.until === 'string' ? args.until : null;
   if (until && Date.parse(until) <= Date.now()) {
     return errorResult('Suspension deadline must be in the future');
@@ -429,6 +462,9 @@ export const resumeTask = async (
   args: Args
 ): Promise<McpToolResult> => {
   const taskId = args.task_id as string;
+  if (!(await canChangeOwnTask(getClient(), userId, taskId))) {
+    return errorResult('Task not found');
+  }
   const supabase = getClient();
   const { data: current, error: currentError } = await supabase
     .from('tasks')

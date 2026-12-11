@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeCompletedRows } from '../../supabase/functions/notification-digest-runner/completed-tasks.ts';
+import {
+  mergeCompletedRows,
+  restrictToRecipientAccess,
+} from '../../supabase/functions/notification-digest-runner/completed-tasks.ts';
 
 const done = {
   id: 'task-done',
@@ -39,5 +42,55 @@ test('an occurrence whose task is gone is skipped', () => {
       [{ id: 'occurrence-2', completed_at: '2026-11-19T10:00:00Z', task: null }]
     ),
     [done]
+  );
+});
+
+test('summaries show only projects the recipient can still access', () => {
+  const visible = restrictToRecipientAccess(
+    [
+      {
+        ...done,
+        id: 'own-task-in-left-project',
+        project: { id: 'left', owner_id: 'other', name: 'Renamed later' },
+      },
+      {
+        ...done,
+        id: 'own-task-in-shared-project',
+        project: { id: 'shared', owner_id: 'other', name: 'Shared' },
+      },
+    ],
+    [
+      {
+        id: 'foreign-occurrence-in-left-project',
+        completed_at: '2026-11-19T10:00:00Z',
+        task: {
+          name: 'Secret',
+          owner_id: 'other',
+          project: [{ id: 'left', owner_id: 'other', name: 'Renamed later' }],
+        },
+      },
+      {
+        id: 'own-occurrence',
+        completed_at: '2026-11-19T11:00:00Z',
+        task: {
+          name: 'Mine',
+          owner_id: 'recipient',
+          project: [{ id: 'mine', owner_id: 'recipient', name: 'Mine' }],
+        },
+      },
+    ],
+    'recipient',
+    new Set(['shared'])
+  );
+  assert.deepEqual(
+    visible.tasks.map((task) => [task.id, task.project?.name ?? null]),
+    [
+      ['own-task-in-left-project', null],
+      ['own-task-in-shared-project', 'Shared'],
+    ]
+  );
+  assert.deepEqual(
+    visible.occurrences.map((row) => row.id),
+    ['own-occurrence']
   );
 });

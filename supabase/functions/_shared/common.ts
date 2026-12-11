@@ -106,6 +106,20 @@ export const cleanDisplayText = (value: string, maxLength: number): string => {
     : cleaned;
 };
 
+// Like cleanDisplayText, but keeps line breaks for multi-line text such as a
+// task description.
+export const cleanMultilineText = (value: string, maxLength: number): string => {
+  const cleaned = value
+    .split(/\r\n|\r|\n/)
+    .map((line) => cleanDisplayText(line, Number.MAX_SAFE_INTEGER))
+    .join("\n")
+    .trim();
+  const characters = Array.from(cleaned);
+  return characters.length > maxLength
+    ? `${characters.slice(0, maxLength - 1).join("")}…`
+    : cleaned;
+};
+
 // OAuth access tokens issued to connected apps (MCP clients) carry client_id.
 // The token must already be verified, for example with auth.getUser().
 export const isConnectedAppToken = (token: string): boolean => {

@@ -1,6 +1,8 @@
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient, type User } from "npm:@supabase/supabase-js@2";
 import {
+  cleanDisplayText,
+  cleanMultilineText,
   getInternalFunctionSecret,
   isRecord,
   jsonResponse,
@@ -10,6 +12,9 @@ import {
 } from "../_shared/common.ts";
 import { internalSecretMatches } from "../_shared/timing-safe.ts";
 import { APP_URL, emailButton } from "../_shared/email-layout.ts";
+
+const MAX_TASK_NAME_IN_EMAIL = 120;
+const MAX_DESCRIPTION_IN_EMAIL = 2000;
 
 interface RunnerPayload {
   limit?: number;
@@ -186,11 +191,16 @@ function buildEmailPayload(
   task: TaskRow,
   user: User,
 ): { subject: string; html: string; text: string } {
-  const taskName = task.name.trim();
+  // A collaborator in a shared project can edit the name and description.
+  const taskName = cleanDisplayText(task.name, MAX_TASK_NAME_IN_EMAIL) ||
+    "Untitled task";
   const displayName = getGreetingName(user);
   const dueLine = formatDueLine(task);
   const reminderLine = formatReminderLine(reminder);
-  const description = task.description?.trim();
+  const description = cleanMultilineText(
+    task.description ?? "",
+    MAX_DESCRIPTION_IN_EMAIL,
+  );
   const subject = `Tickist reminder: ${taskName}`;
   const taskUrl = task.project_id
     ? `${APP_URL}/app/tasks/${task.project_id}`
