@@ -33,6 +33,8 @@ alter table auth.users add column if not exists deleted_at timestamptz, add colu
   add column if not exists updated_at timestamptz default now(), add column if not exists encrypted_password text,
   add column if not exists last_sign_in_at timestamptz, add column if not exists is_anonymous boolean default false,
   add column if not exists banned_until timestamptz, add column if not exists confirmed_at timestamptz;
+create table if not exists auth.sessions(id uuid primary key, user_id uuid references auth.users(id) on delete cascade,
+  created_at timestamptz default now());
 create or replace function auth.jwt() returns jsonb language sql stable as $$
   select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb
 $$;

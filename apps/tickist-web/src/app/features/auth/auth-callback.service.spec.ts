@@ -3,6 +3,7 @@ import { provideRouter } from '@angular/router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SUPABASE_CLIENT } from '../../config/supabase.provider';
 import { AuthCallbackService } from './auth-callback.service';
+import { rememberEmailLinkRequest } from './email-link-requests';
 import { SupabaseSessionService } from './supabase-session.service';
 
 describe('AuthCallbackService', () => {
@@ -11,6 +12,7 @@ describe('AuthCallbackService', () => {
   let setSession: ReturnType<typeof vi.fn>;
   let signOut: ReturnType<typeof vi.fn>;
   let getUser: ReturnType<typeof vi.fn>;
+  let rpc: ReturnType<typeof vi.fn>;
 
   const session = {
     markPasswordRecoveryPending: vi.fn(),
@@ -39,6 +41,8 @@ describe('AuthCallbackService', () => {
       error: null,
     }));
     signOut = vi.fn(async () => ({ error: null }));
+    rpc = vi.fn(async () => ({ data: null, error: null }));
+    localStorage.clear();
     session.markPasswordRecoveryPending.mockClear();
     session.clearSession.mockClear();
     window.history.replaceState({}, '', '/');
@@ -50,6 +54,7 @@ describe('AuthCallbackService', () => {
         {
           provide: SUPABASE_CLIENT,
           useValue: {
+            rpc,
             auth: {
               getSession: vi.fn(async () => ({
                 data: { session: currentUser ? { user: currentUser } : null },
@@ -86,6 +91,7 @@ describe('AuthCallbackService', () => {
     expect(service.accountSwitch()).toEqual({
       currentEmail: null,
       linkEmail: 'user-1@tickist.dev',
+      unexpectedSignup: true,
     });
 
     await expect(service.continueWithLinkAccount()).resolves.toBe(true);
@@ -94,6 +100,50 @@ describe('AuthCallbackService', () => {
       refresh_token: 'refresh',
     });
     expect(service.accountSwitch()).toBeNull();
+  });
+
+  it('applies a link this browser requested without asking', async () => {
+    rememberEmailLinkRequest('user-1@tickist.dev');
+    openLink('/', token('user-1'), 'signup');
+
+    await service.consumeCallbackUrl();
+
+    expect(setSession).toHaveBeenCalledOnce();
+    expect(service.accountSwitch()).toBeNull();
+  });
+
+  it('asks without the sign-up question for a recovery link from another device', async () => {
+    openLink('/auth/update-password', token('user-1'), 'recovery');
+
+    await service.consumeCallbackUrl();
+
+    expect(service.accountSwitch()).toEqual({
+      currentEmail: null,
+      linkEmail: 'user-1@tickist.dev',
+      unexpectedSignup: false,
+    });
+  });
+
+  it('removes the sign-up password when the person did not sign up', async () => {
+    openLink('/', token('user-1'), 'signup');
+    await service.consumeCallbackUrl();
+
+    await expect(service.secureUnexpectedSignup()).resolves.toBe(true);
+
+    expect(setSession).toHaveBeenCalledOnce();
+    expect(rpc).toHaveBeenCalledWith('disown_signup_password');
+    expect(session.markPasswordRecoveryPending).toHaveBeenCalledOnce();
+  });
+
+  it('signs out when the sign-up password cannot be removed', async () => {
+    rpc.mockResolvedValueOnce({ data: null, error: { message: 'too old' } });
+    openLink('/', token('user-1'), 'signup');
+    await service.consumeCallbackUrl();
+
+    await expect(service.secureUnexpectedSignup()).resolves.toBe(false);
+
+    expect(signOut).toHaveBeenLastCalledWith({ scope: 'local' });
+    expect(session.markPasswordRecoveryPending).not.toHaveBeenCalled();
   });
 
   it('a signed-out visitor who cancels is not signed in', async () => {
@@ -126,6 +176,7 @@ describe('AuthCallbackService', () => {
     expect(service.accountSwitch()).toEqual({
       currentEmail: 'one@tickist.dev',
       linkEmail: 'attacker@tickist.dev',
+      unexpectedSignup: true,
     });
     expect(window.location.hash).toBe('');
   });

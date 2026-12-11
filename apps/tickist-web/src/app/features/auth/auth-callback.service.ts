@@ -4,6 +4,7 @@ import { NavigationEnd, Router } from '@angular/router';
 import { filter, take } from 'rxjs';
 import { SUPABASE_CLIENT } from '../../config/supabase.provider';
 import { SupabaseSessionService } from './supabase-session.service';
+import { takeEmailLinkRequest } from './email-link-requests';
 
 export const ACCOUNT_SWITCH_PATH = '/auth/switch-account';
 
@@ -12,6 +13,11 @@ export interface AccountSwitchRequest {
   readonly currentEmail: string | null;
   /** The link's account, or null when Supabase Auth cannot confirm it. */
   readonly linkEmail: string | null;
+  /**
+   * A sign-up confirmation this browser did not ask for: someone else may have
+   * signed up with the address, so the person is asked whether it was them.
+   */
+  readonly unexpectedSignup: boolean;
 }
 
 interface LinkUser {
@@ -23,6 +29,7 @@ interface CallbackTokens {
   readonly accessToken: string;
   readonly refreshToken: string;
   readonly recovery: boolean;
+  readonly signup: boolean;
 }
 
 // Email links (sign-up confirmation, password recovery) carry a session in the
@@ -30,8 +37,10 @@ interface CallbackTokens {
 // (detectSessionInUrl is off), so a link for another account never silently
 // replaces the signed-in session: the user is asked first. A signed-out visitor
 // is asked too, with the link's account shown, so someone else's link cannot
-// sign them in unnoticed. The link's account is read from Supabase Auth, never
-// from unverified token claims.
+// sign them in unnoticed, unless this browser requested the link itself. The
+// link's account is read from Supabase Auth, never from unverified token
+// claims. A sign-up confirmation this browser did not request asks whether the
+// person created the account; if not, the sign-up password is removed.
 @Injectable({ providedIn: 'root' })
 export class AuthCallbackService {
   private readonly supabase = inject(SUPABASE_CLIENT, { optional: true });
@@ -66,9 +75,12 @@ export class AuthCallbackService {
     const current = data.session?.user;
 
     const linkUser = await this.verifiedUser(tokens.accessToken);
+    const requestedHere = linkUser?.email
+      ? takeEmailLinkRequest(linkUser.email)
+      : false;
 
-    if (current && linkUser?.id === current.id) {
-      await this.apply(tokens, current.id);
+    if (linkUser && (current ? linkUser.id === current.id : requestedHere)) {
+      await this.apply(tokens, linkUser.id);
 
       return;
     }
@@ -77,6 +89,7 @@ export class AuthCallbackService {
     this.switchRequest.set({
       currentEmail: current ? current.email ?? '' : null,
       linkEmail: linkUser?.email ?? null,
+      unexpectedSignup: tokens.signup && !requestedHere,
     });
     this.openAccountSwitchAfterFirstNavigation();
   }
@@ -93,6 +106,35 @@ export class AuthCallbackService {
     this.session.clearSession();
 
     return this.apply(tokens);
+  }
+
+  /**
+   * For a sign-up the person did not make: signs in with the link, removes the
+   * password chosen at sign-up and signs out every other session, then lets
+   * the person set their own password. False when that was not possible; the
+   * person is then signed out and can use password reset instead.
+   */
+  async secureUnexpectedSignup(): Promise<boolean> {
+    if (!(await this.continueWithLinkAccount()) || !this.supabase) {
+      return false;
+    }
+
+    const { error } = await this.supabase.rpc('disown_signup_password');
+
+    if (error) {
+      console.warn(
+        '[Auth] Sign-up password could not be removed.',
+        error.message
+      );
+      await this.supabase.auth.signOut({ scope: 'local' });
+      this.session.clearSession();
+
+      return false;
+    }
+
+    this.session.markPasswordRecoveryPending();
+
+    return true;
   }
 
   cancelAccountSwitch(): void {
@@ -181,5 +223,6 @@ function readCallbackTokens(hash: string): CallbackTokens | null {
     accessToken,
     refreshToken,
     recovery: params.get('type') === 'recovery',
+    signup: params.get('type') === 'signup',
   };
 }

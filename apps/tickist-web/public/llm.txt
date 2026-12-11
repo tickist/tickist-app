@@ -45,7 +45,7 @@ Authenticated integrations use the exclusive `https://mcp.tickist.com/mcp` endpo
 
 When a product capability changes, update the matching document in `doc/`, this concise file, and `llm-full.txt`. When a new public route is added, also update `sitemap.xml` and `robots.txt`.
 
-Sign-in security: sign-up, sign-in, password reset and password change show a Cloudflare Turnstile check when a site key is configured. An email link never silently signs anyone in or replaces a different signed-in account; the user sees the link's account and is asked first. A repeat sign-up for an unconfirmed address clears its first password, so the owner sets one through password recovery.
+Sign-in security: sign-up, sign-in, password reset and password change show a Cloudflare Turnstile check when a site key is configured. An email link the browser did not request never silently signs anyone in or replaces a different signed-in account; the user sees the link's account and is asked first. A sign-up confirmation the browser did not request asks whether the person created the account; if not, the sign-up password is removed and they set their own. A repeat sign-up for an unconfirmed address clears its first password, so the owner sets one through password recovery.
 
 Account deletion: Settings provides a request link to remove-account@tickist.com. Requests require identity verification and operator processing. Shared work is reviewed before deletion; backup retention is separate. This is not immediate self-service erasure.
 
