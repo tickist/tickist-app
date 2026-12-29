@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { Injectable, inject } from '@angular/core';
 import { SUPABASE_CLIENT, SUPABASE_CONFIG } from '../config/supabase.provider';
+import {
+  DEFAULT_WORKSPACE_THEME,
+  isWorkspaceTheme,
+} from '../core/ui/workspace-theme';
 import { SupabaseSessionService } from '../features/auth/supabase-session.service';
 
 const EXPORT_FORMAT = 'tickist-json';
@@ -49,6 +53,8 @@ export interface TickistExportWorkspace {
   stableId: string;
   name: string;
   kind: 'work' | 'private' | null;
+  /** Absent in older backups. */
+  colorTheme?: string;
 }
 
 export interface TickistExportProject {
@@ -182,6 +188,7 @@ interface ExportWorkspaceRow {
   stable_id: string;
   name: string;
   kind: 'work' | 'private' | null;
+  color_theme: string;
 }
 
 interface ExportTagRow {
@@ -265,7 +272,7 @@ export class ExportImportService {
 
     const { data: workspaceData, error: workspaceError } = await client
       .from('workspaces')
-      .select('id, stable_id, name, kind')
+      .select('id, stable_id, name, kind, color_theme')
       .eq('owner_id', userId);
 
     if (workspaceError)
@@ -391,6 +398,7 @@ export class ExportImportService {
           stableId: row.stable_id,
           name: row.name,
           kind: row.kind,
+          colorTheme: row.color_theme,
         })),
       projects: projectRows.map((project) => ({
         stableId: project.stable_id,
@@ -682,7 +690,7 @@ export class ExportImportService {
   ): Promise<Map<string, string>> {
     const { data, error } = await client
       .from('workspaces')
-      .select('id, stable_id, name, kind')
+      .select('id, stable_id, name, kind, color_theme')
       .eq('owner_id', userId);
 
     if (error) {
@@ -723,6 +731,10 @@ export class ExportImportService {
           owner_id: userId,
           stable_id: workspace.stableId,
           name: workspace.name,
+          color_theme:
+            workspace.colorTheme && isWorkspaceTheme(workspace.colorTheme)
+              ? workspace.colorTheme
+              : DEFAULT_WORKSPACE_THEME,
         })
         .select('id')
         .single();
@@ -1827,6 +1839,7 @@ const TickistExportWorkspaceSchema = z.object({
   stableId: z.string(),
   name: z.string(),
   kind: z.union([z.literal('work'), z.literal('private'), z.null()]),
+  colorTheme: z.string().optional(),
 });
 
 const TickistExportProjectSchema = z.object({

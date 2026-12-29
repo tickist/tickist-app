@@ -18,6 +18,7 @@ import {
   formatDuration,
 } from '../../data/time-tracking.service';
 import { AppViewStateService } from '../app-shell/app-view-state.service';
+import { useWorkspaceTheme } from '../app-shell/workspace-theme-effect';
 import { ToastService } from '../../core/ui/toast.service';
 import { LinkifyPipe } from '../../core/text/linkify.pipe';
 
@@ -112,6 +113,8 @@ export class FocusComponent {
   });
 
   constructor() {
+    useWorkspaceTheme();
+
     effect(() => {
       // Reload today's closed time whenever the task or timer state changes.
       this.taskId();

@@ -38,6 +38,27 @@ describe('ExportImportService helpers', () => {
     });
   });
 
+  it('keeps workspace color themes and accepts backups without them', () => {
+    const backup = {
+      ...createPayload(),
+      formatVersion: 2,
+      workspaces: [
+        {
+          stableId: 'a',
+          name: 'Side project',
+          kind: null,
+          colorTheme: '#ff8800,#102030',
+        },
+        { stableId: 'b', name: 'Older', kind: null },
+      ],
+    };
+
+    expect(parseTickistExportDocument(JSON.stringify(backup))).toEqual({
+      ok: true,
+      payload: backup,
+    });
+  });
+
   it.each([
     { name: 42 },
     { isDone: 'false' },

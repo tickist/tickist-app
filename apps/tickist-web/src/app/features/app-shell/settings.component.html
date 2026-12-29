@@ -152,7 +152,8 @@
           <section class="sheet-section">
             <p class="sheet-field__hint">
               Organize projects into personal workspaces. Shared project
-              recipients choose their own workspace.
+              recipients choose their own workspace. Selecting a workspace
+              colors the whole app in its theme.
             </p>
             @for (workspace of workspaceList(); track workspace.id) {
             <div class="workspace-settings-row">
@@ -190,6 +191,12 @@
                 Rename
               </button>
               }
+              <app-workspace-theme-picker
+                [workspaceId]="workspace.id"
+                [workspaceName]="workspace.name"
+                [theme]="workspace.colorTheme"
+                (themeChange)="changeWorkspaceTheme(workspace.id, $event)"
+              />
             </div>
             }
             <div class="workspace-settings-row">
