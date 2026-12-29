@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -280,11 +281,7 @@ function subject(accessToken: string): string {
     .replace(/_/g, '/');
 
   try {
-    const parsed: unknown = JSON.parse(atob(claims));
-
-    return typeof parsed === 'object' && parsed !== null && 'sub' in parsed
-      ? String(parsed.sub)
-      : '';
+    return z.object({ sub: z.string() }).parse(JSON.parse(atob(claims))).sub;
   } catch {
     return '';
   }

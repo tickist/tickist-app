@@ -75,6 +75,7 @@ export class AuthCallbackService {
     const current = data.session?.user;
 
     const linkUser = await this.verifiedUser(tokens.accessToken);
+
     const requestedHere = linkUser?.email
       ? takeEmailLinkRequest(linkUser.email)
       : false;
@@ -212,6 +213,7 @@ function readCallbackTokens(hash: string): CallbackTokens | null {
   const params = new URLSearchParams(
     hash.startsWith('#') ? hash.slice(1) : hash
   );
+
   const accessToken = params.get('access_token');
   const refreshToken = params.get('refresh_token');
 

@@ -29,6 +29,15 @@ describe('email link requests', () => {
     ).toBe(false);
   });
 
+  it('keeps valid requests beside a damaged one', () => {
+    localStorage.setItem(
+      'tickist.emailLinkRequests',
+      JSON.stringify({ 'bad@example.com': 'soon', 'good@example.com': 2000 })
+    );
+    expect(takeEmailLinkRequest('bad@example.com', 1000)).toBe(false);
+    expect(takeEmailLinkRequest('good@example.com', 1000)).toBe(true);
+  });
+
   it('ignores damaged storage', () => {
     localStorage.setItem('tickist.emailLinkRequests', '{not json');
 

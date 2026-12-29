@@ -1,13 +1,20 @@
+import { z } from 'zod';
+
 // Remembers, in this browser only, the addresses it asked Supabase Auth to
 // email a link to (sign-up confirmation, password reset). A link for such an
 // address was requested here, so it is applied without a question. A link
 // nobody here asked for (another device, or someone else's sign-up with this
 // address) is confirmed by the person first.
 const STORAGE_KEY = 'tickist.emailLinkRequests';
+
 const LIFETIME_MS = 2 * 24 * 60 * 60 * 1000;
+
 const MAX_ENTRIES = 10;
 
-type Requests = Record<string, number>;
+// Expiry time per address; an unreadable one counts as already expired.
+const RequestsSchema = z.record(z.string(), z.number().catch(0));
+
+type Requests = z.infer<typeof RequestsSchema>;
 
 export function rememberEmailLinkRequest(
   email: string,
@@ -45,17 +52,12 @@ function normalise(email: string): string {
 
 function read(now: number): Requests {
   try {
-    const parsed: unknown = JSON.parse(
-      globalThis.localStorage?.getItem(STORAGE_KEY) ?? '{}'
+    const requests = RequestsSchema.parse(
+      JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? '{}')
     );
 
-    if (typeof parsed !== 'object' || parsed === null) return {};
-
     return Object.fromEntries(
-      Object.entries(parsed).filter(
-        (entry): entry is [string, number] =>
-          typeof entry[1] === 'number' && entry[1] > now
-      )
+      Object.entries(requests).filter(([, expiresAt]) => expiresAt > now)
     );
   } catch {
     return {};
