@@ -7,6 +7,7 @@ import {
   type JsonRpcRequest,
   jsonRpcError,
   parseJsonRpcBody,
+  readLimitedBody,
   validateJsonRpcRequest,
   requestEra,
   validateModernRequest,
@@ -136,11 +137,6 @@ serve(async (req) => {
     return jsonResponse(413, { error: 'Request body too large.' }, cors);
   }
 
-  const requestBody = await req.arrayBuffer();
-  if (requestBody.byteLength > MAX_BODY_BYTES) {
-    return jsonResponse(413, { error: 'Request body too large.' }, cors);
-  }
-
   // Authenticate
   const supabaseUrl = requireEnv('SUPABASE_URL');
   const supabaseServiceKey = requireSupabaseSecretKey();
@@ -162,6 +158,12 @@ serve(async (req) => {
       return response;
     }
     return jsonResponse(500, { error: 'Authentication failed' }, cors);
+  }
+
+  // Read the body only after authentication, and stop at the limit.
+  const requestBody = await readLimitedBody(req.body, MAX_BODY_BYTES);
+  if (!requestBody) {
+    return jsonResponse(413, { error: 'Request body too large.' }, cors);
   }
 
   // Parse JSON-RPC request as strict UTF-8.

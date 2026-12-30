@@ -1,5 +1,9 @@
 import { computed, effect, inject, Injectable, signal } from '@angular/core';
 import { SUPABASE_CLIENT } from '../config/supabase.provider';
+import {
+  isWorkspaceTheme,
+  unusedWorkspaceTheme,
+} from '../core/ui/workspace-theme';
 import { SupabaseSessionService } from '../features/auth/supabase-session.service';
 import type { Project } from './project-data.service';
 import type { Task } from './task-data.service';
@@ -8,9 +12,16 @@ export interface Workspace {
   id: string;
   name: string;
   kind: 'work' | 'private' | null;
+  /** A preset key or a custom "#accent,#background" pair. */
+  colorTheme: string;
 }
 
-type WorkspaceRow = { id: string; name: string; kind: Workspace['kind'] };
+type WorkspaceRow = {
+  id: string;
+  name: string;
+  kind: Workspace['kind'];
+  color_theme: string;
+};
 
 type MemberWorkspaceRow = { project_id: string; workspace_id: string };
 
@@ -47,6 +58,27 @@ export function effectiveWorkspaceId(
   return privateWorkspaceId;
 }
 
+function themeStorageKey(userId: string): string {
+  return `tickist-workspace-theme:${userId}`;
+}
+
+function readStored(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(key: string, value: string | null): void {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    // The theme is loaded again from the account next time.
+  }
+}
+
 @Injectable({ providedIn: 'root' })
 export class WorkspaceDataService {
   private readonly supabase = inject(SUPABASE_CLIENT, { optional: true });
@@ -54,6 +86,10 @@ export class WorkspaceDataService {
   private readonly rows = signal<Workspace[]>([]);
   private readonly memberAssignments = signal<Map<string, string>>(new Map());
   private readonly selectedId = signal<string | null>(null);
+  private readonly loaded = signal(false);
+  /** Last theme seen in this browser, shown until the workspaces load. */
+  private readonly rememberedTheme = signal<string | null>(null);
+  private themeWrites: Promise<unknown> = Promise.resolve();
 
   readonly list = this.rows.asReadonly();
   readonly selectedWorkspaceId = this.selectedId.asReadonly();
@@ -62,14 +98,33 @@ export class WorkspaceDataService {
       this.rows().find((workspace) => workspace.kind === 'private')?.id ?? null
   );
 
+  /** Theme of the selected workspace; null means the standard colours. */
+  readonly colorTheme = computed(() =>
+    this.loaded()
+      ? this.rows().find((workspace) => workspace.id === this.selectedId())
+          ?.colorTheme ?? null
+      : this.rememberedTheme()
+  );
+
   constructor() {
     effect(() => {
       const userId = this.session.user()?.id;
+      this.loaded.set(false);
+      this.rememberedTheme.set(
+        userId ? readStored(themeStorageKey(userId)) : null
+      );
       this.rows.set([]);
       this.memberAssignments.set(new Map());
       this.selectedId.set(null);
 
       if (userId) void this.refresh(userId);
+    });
+
+    effect(() => {
+      const userId = this.session.user()?.id;
+      const theme = this.colorTheme();
+
+      if (userId && this.loaded()) writeStored(themeStorageKey(userId), theme);
     });
   }
 
@@ -79,7 +134,7 @@ export class WorkspaceDataService {
     const [workspaceResult, assignmentResult] = await Promise.all([
       this.supabase
         .from('workspaces')
-        .select('id, name, kind')
+        .select('id, name, kind, color_theme')
         .eq('owner_id', userId),
       this.supabase
         .from('member_project_workspaces')
@@ -94,17 +149,25 @@ export class WorkspaceDataService {
         '[Workspaces] Failed to load workspaces',
         workspaceResult.error ?? assignmentResult.error
       );
+      this.loaded.set(true);
 
       return;
     }
 
     // SAFETY: The workspace queries select the columns declared by WorkspaceRow and MemberWorkspaceRow.
-    const workspaces = (workspaceResult.data as WorkspaceRow[]).sort((a, b) => {
-      const order = (kind: Workspace['kind']) =>
-        kind === 'work' ? 0 : kind === 'private' ? 1 : 2;
+    const workspaces = (workspaceResult.data as WorkspaceRow[])
+      .map(({ id, name, kind, color_theme }) => ({
+        id,
+        name,
+        kind,
+        colorTheme: color_theme,
+      }))
+      .sort((a, b) => {
+        const order = (kind: Workspace['kind']) =>
+          kind === 'work' ? 0 : kind === 'private' ? 1 : 2;
 
-      return order(a.kind) - order(b.kind) || a.name.localeCompare(b.name);
-    });
+        return order(a.kind) - order(b.kind) || a.name.localeCompare(b.name);
+      });
 
     this.rows.set(workspaces);
     // SAFETY: The workspace queries select the columns declared by WorkspaceRow and MemberWorkspaceRow.
@@ -127,6 +190,7 @@ export class WorkspaceDataService {
         ? storedId
         : null
     );
+    this.loaded.set(true);
   }
 
   select(workspaceId: string | null): void {
@@ -187,9 +251,13 @@ export class WorkspaceDataService {
     if (!trimmed || trimmed.length > 80)
       return 'Use a name of 1 to 80 characters.';
 
-    const { error } = await this.supabase
-      .from('workspaces')
-      .insert({ owner_id: userId, name: trimmed });
+    const { error } = await this.supabase.from('workspaces').insert({
+      owner_id: userId,
+      name: trimmed,
+      color_theme: unusedWorkspaceTheme(
+        this.rows().map((workspace) => workspace.colorTheme)
+      ),
+    });
 
     if (error)
       return error.code === '23505'
@@ -220,6 +288,51 @@ export class WorkspaceDataService {
     await this.refresh();
 
     return null;
+  }
+
+  /** Shows the theme at once and restores the previous one if saving fails. */
+  async setColorTheme(
+    workspaceId: string,
+    colorTheme: string
+  ): Promise<string | null> {
+    const client = this.supabase;
+
+    const previous = this.rows().find(
+      (workspace) => workspace.id === workspaceId
+    )?.colorTheme;
+
+    if (!client || previous === undefined) return 'Workspace not found.';
+
+    if (!isWorkspaceTheme(colorTheme)) return 'Choose a valid color theme.';
+
+    const show = (theme: string) =>
+      this.rows.update((rows) =>
+        rows.map((row) =>
+          row.id === workspaceId ? { ...row, colorTheme: theme } : row
+        )
+      );
+
+    show(colorTheme);
+
+    // Saved one after another, so the last choice is also the stored one.
+    const write = this.themeWrites.then(async () => {
+      const { error } = await client
+        .from('workspaces')
+        .update({ color_theme: colorTheme })
+        .eq('id', workspaceId);
+
+      return error;
+    });
+
+    this.themeWrites = write;
+
+    if (!(await write)) return null;
+
+    const current = this.rows().find((row) => row.id === workspaceId);
+
+    if (current?.colorTheme === colorTheme) show(previous);
+
+    return 'Could not save the color theme.';
   }
 
   async assignSharedProjects(

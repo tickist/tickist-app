@@ -287,6 +287,7 @@ jobs:
               oauth_server_enabled: true,
               oauth_server_allow_dynamic_registration: true,
               oauth_server_authorization_path: "/auth/oauth/consent",
+              security_update_password_require_current_password: true,
               mailer_subjects_confirmation: $subjects[0].confirmation,
               mailer_templates_confirmation_content: $confirmation,
               mailer_subjects_recovery: $subjects[0].recovery,
@@ -331,6 +332,12 @@ jobs:
              .oauth_server_authorization_path == "/auth/oauth/consent"' \
             "$response_file" > /dev/null; then
             echo "::error::Supabase MCP OAuth server or access token hook verification failed."
+            exit 1
+          fi
+
+          if ! jq -e '.security_update_password_require_current_password == true' \
+            "$response_file" > /dev/null; then
+            echo "::error::Supabase Auth does not require the current password for password changes."
             exit 1
           fi
 

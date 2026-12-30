@@ -2,28 +2,45 @@ import { Injectable, PLATFORM_ID, inject, signal } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { NavigationEnd, Router } from '@angular/router';
 import { filter, take } from 'rxjs';
-import { z } from 'zod';
 import { SUPABASE_CLIENT } from '../../config/supabase.provider';
 import { SupabaseSessionService } from './supabase-session.service';
+import { takeEmailLinkRequest } from './email-link-requests';
 
 export const ACCOUNT_SWITCH_PATH = '/auth/switch-account';
 
 export interface AccountSwitchRequest {
-  readonly currentEmail: string;
+  /** The signed-in account, or null when nobody is signed in. */
+  readonly currentEmail: string | null;
+  /** The link's account, or null when Supabase Auth cannot confirm it. */
+  readonly linkEmail: string | null;
+  /**
+   * A sign-up confirmation this browser did not ask for: someone else may have
+   * signed up with the address, so the person is asked whether it was them.
+   */
+  readonly unexpectedSignup: boolean;
+}
+
+interface LinkUser {
+  readonly id: string;
+  readonly email: string | null;
 }
 
 interface CallbackTokens {
   readonly accessToken: string;
   readonly refreshToken: string;
   readonly recovery: boolean;
+  readonly signup: boolean;
 }
-
-const TokenClaims = z.object({ sub: z.string() });
 
 // Email links (sign-up confirmation, password recovery) carry a session in the
 // URL fragment. The Supabase client does not apply it automatically
 // (detectSessionInUrl is off), so a link for another account never silently
-// replaces the signed-in session: the user is asked first.
+// replaces the signed-in session: the user is asked first. A signed-out visitor
+// is asked too, with the link's account shown, so someone else's link cannot
+// sign them in unnoticed, unless this browser requested the link itself. The
+// link's account is read from Supabase Auth, never from unverified token
+// claims. A sign-up confirmation this browser did not request asks whether the
+// person created the account; if not, the sign-up password is removed.
 @Injectable({ providedIn: 'root' })
 export class AuthCallbackService {
   private readonly supabase = inject(SUPABASE_CLIENT, { optional: true });
@@ -57,15 +74,25 @@ export class AuthCallbackService {
     const { data } = await this.supabase.auth.getSession();
     const current = data.session?.user;
 
-    if (current && tokenSubject(tokens.accessToken) !== current.id) {
-      this.pendingTokens = tokens;
-      this.switchRequest.set({ currentEmail: current.email ?? '' });
-      this.openAccountSwitchAfterFirstNavigation();
+    const linkUser = await this.verifiedUser(tokens.accessToken);
+
+    const requestedHere = linkUser?.email
+      ? takeEmailLinkRequest(linkUser.email)
+      : false;
+
+    if (linkUser && (current ? linkUser.id === current.id : requestedHere)) {
+      await this.apply(tokens, linkUser.id);
 
       return;
     }
 
-    await this.apply(tokens);
+    this.pendingTokens = tokens;
+    this.switchRequest.set({
+      currentEmail: current ? current.email ?? '' : null,
+      linkEmail: linkUser?.email ?? null,
+      unexpectedSignup: tokens.signup && !requestedHere,
+    });
+    this.openAccountSwitchAfterFirstNavigation();
   }
 
   async continueWithLinkAccount(): Promise<boolean> {
@@ -82,23 +109,81 @@ export class AuthCallbackService {
     return this.apply(tokens);
   }
 
+  /**
+   * For a sign-up the person did not make: signs in with the link, removes the
+   * password chosen at sign-up and signs out every other session, then lets
+   * the person set their own password. False when that was not possible; the
+   * person is then signed out and can use password reset instead.
+   */
+  async secureUnexpectedSignup(): Promise<boolean> {
+    if (!(await this.continueWithLinkAccount()) || !this.supabase) {
+      return false;
+    }
+
+    const { error } = await this.supabase.rpc('disown_signup_password');
+
+    if (error) {
+      console.warn(
+        '[Auth] Sign-up password could not be removed.',
+        error.message
+      );
+      await this.supabase.auth.signOut({ scope: 'local' });
+      this.session.clearSession();
+
+      return false;
+    }
+
+    this.session.markPasswordRecoveryPending();
+
+    return true;
+  }
+
   cancelAccountSwitch(): void {
     this.pendingTokens = null;
     this.switchRequest.set(null);
   }
 
-  private async apply(tokens: CallbackTokens): Promise<boolean> {
+  private async verifiedUser(accessToken: string): Promise<LinkUser | null> {
+    if (!this.supabase) {
+      return null;
+    }
+
+    try {
+      const { data, error } = await this.supabase.auth.getUser(accessToken);
+
+      return error || !data.user
+        ? null
+        : { id: data.user.id, email: data.user.email ?? null };
+    } catch {
+      return null;
+    }
+  }
+
+  private async apply(
+    tokens: CallbackTokens,
+    expectedUserId?: string
+  ): Promise<boolean> {
     if (!this.supabase) {
       return false;
     }
 
-    const { error } = await this.supabase.auth.setSession({
+    const { data, error } = await this.supabase.auth.setSession({
       access_token: tokens.accessToken,
       refresh_token: tokens.refreshToken,
     });
 
     if (error) {
       console.warn('[Auth] Email link could not be applied.', error.message);
+
+      return false;
+    }
+
+    // The refresh token decides the resulting account; it must be the one
+    // that was verified, or the switch was never confirmed.
+    if (expectedUserId && data.session?.user.id !== expectedUserId) {
+      await this.supabase.auth.signOut({ scope: 'local' });
+      this.session.clearSession();
+      console.warn('[Auth] Email link belonged to another account.');
 
       return false;
     }
@@ -125,7 +210,10 @@ export class AuthCallbackService {
 }
 
 function readCallbackTokens(hash: string): CallbackTokens | null {
-  const params = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash);
+  const params = new URLSearchParams(
+    hash.startsWith('#') ? hash.slice(1) : hash
+  );
+
   const accessToken = params.get('access_token');
   const refreshToken = params.get('refresh_token');
 
@@ -137,29 +225,6 @@ function readCallbackTokens(hash: string): CallbackTokens | null {
     accessToken,
     refreshToken,
     recovery: params.get('type') === 'recovery',
+    signup: params.get('type') === 'signup',
   };
-}
-
-// Reads the unverified top-level `sub` claim only to compare accounts; Supabase
-// Auth verifies the token when the session is applied.
-export function tokenSubject(token: string): string | null {
-  const payload = token.split('.')[1];
-
-  if (!payload) {
-    return null;
-  }
-
-  try {
-    const base64 = payload.replace(/-/g, '+').replace(/_/g, '/');
-
-    const json: unknown = JSON.parse(
-      atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '='))
-    );
-
-    const claims = TokenClaims.safeParse(json);
-
-    return claims.success ? claims.data.sub : null;
-  } catch {
-    return null;
-  }
 }

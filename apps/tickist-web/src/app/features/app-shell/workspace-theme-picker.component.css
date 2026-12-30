@@ -1,0 +1,102 @@
+:host {
+  display: block;
+  width: 100%;
+}
+
+.theme-picker {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.theme-picker__options {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(4.25rem, 1fr));
+  gap: 0.35rem;
+}
+
+.theme-picker__option {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.5rem 0.25rem;
+  border: 1px solid transparent;
+  border-radius: 0.85rem;
+  color: rgb(var(--bc) / 0.78);
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background-color 0.18s ease;
+}
+
+.theme-picker__option:hover {
+  background: rgb(var(--bc) / 0.06);
+}
+
+.theme-picker__option:has(:checked) {
+  border-color: rgb(var(--bc) / 0.55);
+  background: rgb(var(--bc) / 0.08);
+  color: rgb(var(--bc));
+  font-weight: 600;
+}
+
+.theme-picker__option:has(:focus-visible) {
+  outline: 2px solid var(--tickist-primary-text);
+  outline-offset: 2px;
+}
+
+.theme-picker__swatch {
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid rgb(var(--bc) / 0.28);
+  border-radius: 999px;
+  /* Swatches carry the information, also in forced-colors mode. */
+  forced-color-adjust: none;
+}
+
+.theme-picker__swatch--any {
+  background: conic-gradient(
+    from 0deg,
+    #f4633a,
+    #f5a30b,
+    #22b566,
+    #06b6d4,
+    #5d61f0,
+    #ec4899,
+    #f4633a
+  );
+}
+
+.theme-picker__custom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 1.25rem;
+  margin-top: 0.75rem;
+}
+
+.theme-picker__color {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.theme-picker__color input {
+  width: 3rem;
+  height: 2.5rem;
+  padding: 0.2rem;
+  border: 1px solid rgb(var(--bc) / 0.24);
+  border-radius: 0.7rem;
+  background: rgb(var(--b1) / 0.9);
+  cursor: pointer;
+}
+
+.theme-picker__color input:focus-visible {
+  outline: 2px solid var(--tickist-primary-text);
+  outline-offset: 2px;
+}

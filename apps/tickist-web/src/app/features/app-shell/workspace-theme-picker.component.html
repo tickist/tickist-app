@@ -1,0 +1,65 @@
+<fieldset class="theme-picker">
+  <legend class="sr-only">Color theme of {{ workspaceName() }}</legend>
+  <div class="theme-picker__options">
+    @for (preset of presets(); track preset.key) {
+    <label class="theme-picker__option">
+      <input
+        type="radio"
+        class="sr-only"
+        [name]="'workspace-theme-' + workspaceId()"
+        [value]="preset.key"
+        [checked]="preset.selected"
+        (change)="themeChange.emit(preset.key)"
+      />
+      <span
+        class="theme-picker__swatch"
+        aria-hidden="true"
+        [style.background]="preset.swatch"
+      ></span>
+      <span class="theme-picker__label">{{ preset.label }}</span>
+    </label>
+    }
+    <label class="theme-picker__option">
+      <input
+        type="radio"
+        class="sr-only"
+        value="custom"
+        [name]="'workspace-theme-' + workspaceId()"
+        [checked]="isCustom()"
+        (change)="selectCustom()"
+      />
+      <span
+        class="theme-picker__swatch"
+        aria-hidden="true"
+        [class.theme-picker__swatch--any]="!isCustom()"
+        [style.background]="isCustom() ? customSwatch() : null"
+      ></span>
+      <span class="theme-picker__label">Custom</span>
+    </label>
+  </div>
+  @if (isCustom()) {
+  <div class="theme-picker__custom">
+    <label class="theme-picker__color">
+      <input
+        type="color"
+        [value]="customColors().accent"
+        (input)="previewColor('accent', $event)"
+        (change)="saveColor('accent', $event)"
+      />
+      Accent
+    </label>
+    <label class="theme-picker__color">
+      <input
+        type="color"
+        [value]="customColors().background"
+        (input)="previewColor('background', $event)"
+        (change)="saveColor('background', $event)"
+      />
+      Background
+    </label>
+    <p class="sheet-field__hint">
+      Brightness is adjusted so that text stays readable.
+    </p>
+  </div>
+  }
+</fieldset>

@@ -145,16 +145,15 @@ export class AuthUpdatePasswordComponent {
     }
 
     const params = new URLSearchParams(hash);
-    const errorDescription = params.get('error_description');
 
-    if (!errorDescription) {
+    if (!params.has('error') && !params.has('error_code')) {
       return null;
     }
 
-    try {
-      return decodeURIComponent(errorDescription.replace(/\+/g, ' '));
-    } catch {
-      return errorDescription;
-    }
+    // The link text is written by whoever made the link, so only Supabase
+    // Auth error codes choose one of the app's own messages.
+    return params.get('error_code') === 'otp_expired'
+      ? 'This password reset link has expired.'
+      : 'This password reset link is invalid or has expired.';
   }
 }

@@ -3,11 +3,14 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import {
   asOptionalString,
   cleanDisplayText,
+  isConnectedAppToken,
   isRecord,
   requireEnv,
   requireSupabaseSecretKey,
 } from "../_shared/common.ts";
 
+// title and description are accepted for older clients but not used: the
+// notification text is built here from the event and the project name.
 interface ProjectEventPayload {
   projectId?: unknown;
   recipients?: unknown;
@@ -22,8 +25,8 @@ interface ProjectMemberRow {
 }
 
 const MAX_RECIPIENTS = 100;
-const MAX_TITLE_LENGTH = 120;
-const MAX_DESCRIPTION_LENGTH = 1000;
+const MAX_PROJECT_NAME_IN_MESSAGE = 120;
+const OWNER_EVENTS_PER_DAY = 100;
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -71,18 +74,12 @@ serve(async (req) => {
       request_id: requestId,
     });
   }
-  if (
-    (payload.projectId !== undefined && typeof payload.projectId !== "string") ||
-    (payload.title !== undefined && typeof payload.title !== "string") ||
-    (payload.description !== undefined && typeof payload.description !== "string")
-  ) {
+  if (payload.projectId !== undefined && typeof payload.projectId !== "string") {
     return jsonResponse(400, { error: "Invalid payload field types", request_id: requestId });
   }
 
   const projectId = asOptionalString(payload.projectId) ?? "";
   const event = payload.event;
-  const title = asOptionalString(payload.title) ?? "";
-  const description = asOptionalString(payload.description) ?? "";
   const recipients = Array.from(
     new Set(
       (payload.recipients as string[]).map((id) => id.trim()).filter(Boolean),
@@ -94,12 +91,6 @@ serve(async (req) => {
   }
   if (event !== "shared" && event !== "removed") {
     return jsonResponse(400, { error: "Invalid event", request_id: requestId });
-  }
-  if (!title || title.length > MAX_TITLE_LENGTH) {
-    return jsonResponse(400, { error: "Invalid title length", request_id: requestId });
-  }
-  if (description.length > MAX_DESCRIPTION_LENGTH) {
-    return jsonResponse(400, { error: "Invalid description length", request_id: requestId });
   }
   if (recipients.length > MAX_RECIPIENTS) {
     return jsonResponse(400, { error: "Too many recipients", request_id: requestId });
@@ -119,10 +110,18 @@ serve(async (req) => {
   if (userError || !user) {
     return jsonResponse(401, { error: "Invalid user session token", request_id: requestId });
   }
+  // Connected apps cannot act on relationships between accounts.
+  if (isConnectedAppToken(userJwt)) {
+    return jsonResponse(403, {
+      error: "Not available to connected apps",
+      code: "connected_app",
+      request_id: requestId,
+    });
+  }
 
   const { data: project, error: projectError } = await supabase
     .from("projects")
-    .select("owner_id")
+    .select("owner_id, name")
     .eq("id", projectId)
     .maybeSingle();
   if (projectError || !project) {
@@ -132,10 +131,37 @@ serve(async (req) => {
     return jsonResponse(403, { error: "Forbidden", request_id: requestId });
   }
 
+  const { data: allowed, error: rateError } = await supabase.rpc("consume_rate_limit", {
+    p_kind: "project-update",
+    p_actor_id: user.id,
+    p_subject: null,
+    p_actor_limit: OWNER_EVENTS_PER_DAY,
+    p_subject_limit: null,
+    p_window: "1 day",
+  });
+  if (rateError) {
+    console.error("[project-update] Failed rate limit check", {
+      requestId,
+      error: rateError,
+    });
+    return jsonResponse(500, { error: "Internal server error", request_id: requestId });
+  }
+  if (allowed !== true) {
+    return jsonResponse(429, {
+      error: "Too many project notifications",
+      code: "rate_limited",
+      request_id: requestId,
+    });
+  }
+
+  // Only collaborators who accepted the project are notified. Anyone else is
+  // skipped with the same answer, so the owner learns nothing about pending,
+  // declined or unknown user ids.
   const { data: memberRows, error: membersError } = await supabase
     .from("project_members")
     .select("user_id, status")
     .eq("project_id", projectId)
+    .eq("status", "accepted")
     .in("user_id", recipients);
   if (membersError) {
     console.error("[project-update] Failed to validate members", {
@@ -144,31 +170,24 @@ serve(async (req) => {
     });
     return jsonResponse(500, { error: "Internal server error", request_id: requestId });
   }
-  const rows = (memberRows as ProjectMemberRow[] | null) ?? [];
-  const memberIds = new Set(rows.map((row) => row.user_id));
-  const invalidRecipients = recipients.filter((recipientId) => !memberIds.has(recipientId));
-  if (invalidRecipients.length) {
-    return jsonResponse(403, {
-      error: "Recipients must belong to project members",
-      request_id: requestId,
-    });
-  }
-
-  // Only collaborators who accepted the project are notified. Pending or
-  // declined invitees must not receive project details through this channel.
   const acceptedIds = new Set(
-    rows.filter((row) => row.status === "accepted").map((row) => row.user_id),
+    ((memberRows as ProjectMemberRow[] | null) ?? []).map((row) => row.user_id),
   );
   const acceptedRecipients = recipients.filter((recipientId) => acceptedIds.has(recipientId));
   if (!acceptedRecipients.length) {
-    return jsonResponse(200, { ok: true, inserted: 0 });
+    return jsonResponse(200, { ok: true });
   }
 
-  // Other project members receive this text.
+  const projectName = cleanDisplayText(
+    typeof project.name === "string" ? project.name : "",
+    MAX_PROJECT_NAME_IN_MESSAGE,
+  ) || "Project";
   const inserts = acceptedRecipients.map((recipientId) => ({
     recipient_id: recipientId,
-    title: cleanDisplayText(title, MAX_TITLE_LENGTH),
-    description: cleanDisplayText(description, MAX_DESCRIPTION_LENGTH),
+    title: event === "shared" ? "New shared project" : "Shared project update",
+    description: event === "shared"
+      ? `Project "${projectName}" has been shared with you.`
+      : `You are no longer part of project "${projectName}".`,
     type: `project-${event}`,
   }));
 
@@ -181,5 +200,5 @@ serve(async (req) => {
     return jsonResponse(500, { error: "Internal server error", request_id: requestId });
   }
 
-  return jsonResponse(200, { ok: true, inserted: inserts.length });
+  return jsonResponse(200, { ok: true });
 });

@@ -167,6 +167,11 @@
           >
             <app-project-icon icon="folder-open" [size]="18"></app-project-icon>
             <span class="workspace-switcher__option-label">All</span>
+            <span
+              class="workspace-switcher__swatch"
+              aria-hidden="true"
+              [style.background]="workspaceSwatch()"
+            ></span>
             <span class="workspace-switcher__check" aria-hidden="true">
               @if (selectedWorkspaceId() === null) {
               <app-icon name="check" />
@@ -187,6 +192,11 @@
             <span class="workspace-switcher__option-label">{{
               workspace.name
             }}</span>
+            <span
+              class="workspace-switcher__swatch"
+              aria-hidden="true"
+              [style.background]="workspaceSwatch(workspace.colorTheme)"
+            ></span>
             <span class="workspace-switcher__check" aria-hidden="true">
               @if (selectedWorkspaceId() === workspace.id) {
               <app-icon name="check" />

@@ -32,6 +32,11 @@ import { AppSidebarComponent } from './app-sidebar.component';
 import { TaskFabComponent } from '../task-fab/task-fab.component';
 import { filter, Subscription } from 'rxjs';
 import { ThemeService } from '../../core/ui/theme.service';
+import {
+  DEFAULT_WORKSPACE_THEME,
+  themeSwatch,
+} from '../../core/ui/workspace-theme';
+import { useWorkspaceTheme } from './workspace-theme-effect';
 import { ModalDialogDirective } from '../../core/ui/modal-dialog.directive';
 import { AnchoredPopoverDirective } from '../../core/ui/anchored-popover.directive';
 import { ProjectIconComponent } from '../../core/ui/project-icon.component';
@@ -156,6 +161,8 @@ export class AppViewportComponent implements OnDestroy {
   readonly buildCommitShort = shortCommit(environment.buildCommit);
 
   constructor() {
+    useWorkspaceTheme();
+
     // The mobile drawer is a modal dialog hidden at the lg breakpoint; close it
     // when the layout widens so a hidden modal never leaves the page inert.
     afterNextRender(() => {
@@ -226,6 +233,10 @@ export class AppViewportComponent implements OnDestroy {
   clearSearch(input?: HTMLInputElement | null): void {
     this.viewState.clearSearch();
     input?.focus();
+  }
+
+  workspaceSwatch(colorTheme = DEFAULT_WORKSPACE_THEME): string {
+    return themeSwatch(colorTheme, this.isDarkTheme());
   }
 
   iconForWorkspace(kind: Workspace['kind']): string {

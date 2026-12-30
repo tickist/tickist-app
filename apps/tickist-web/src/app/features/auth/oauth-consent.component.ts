@@ -11,10 +11,49 @@ import { SUPABASE_CLIENT } from '../../config/supabase.provider';
 
 interface OAuthAuthorizationDetails {
   authorization_id: string;
-  redirect_url?: string;
+  redirect_uri: string;
   client: { id: string; name: string; uri: string; logo_uri: string };
   user: { id: string; email: string };
   scope: string;
+}
+
+// Supabase Auth issues opaque identifiers; anything else (for example `../`
+// or `?`) would change which URL the SDK requests.
+const AUTHORIZATION_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+// OAuth clients may use custom schemes (native apps), but never schemes that
+// run code or embed content.
+const BLOCKED_REDIRECT_SCHEMES = new Set([
+  'javascript:',
+  'data:',
+  'vbscript:',
+  'blob:',
+  'file:',
+]);
+
+export function safeRedirectUrl(
+  value: string | null | undefined
+): string | null {
+  if (!value) return null;
+
+  try {
+    const url = new URL(value);
+
+    return BLOCKED_REDIRECT_SCHEMES.has(url.protocol) ? null : url.href;
+  } catch {
+    return null;
+  }
+}
+
+/** The part of the redirect URI people can check: origin, or the scheme. */
+export function redirectTarget(value: string): string {
+  try {
+    const url = new URL(value);
+
+    return url.origin !== 'null' ? url.origin : `${url.protocol}//${url.host}`;
+  } catch {
+    return value;
+  }
 }
 
 @Component({
@@ -32,9 +71,12 @@ export class OAuthConsentComponent {
   readonly loading = signal(true);
   readonly deciding = signal(false);
   readonly error = signal<string | null>(null);
-  private readonly authorizationId =
+  private readonly authorizationId = validAuthorizationId(
     this.route.snapshot.queryParamMap.get('authorization_id') ??
-    this.route.snapshot.queryParamMap.get('authorizationId');
+      this.route.snapshot.queryParamMap.get('authorizationId')
+  );
+
+  readonly redirectTarget = redirectTarget;
 
   constructor() {
     afterNextRender(() => void this.load());
@@ -56,14 +98,16 @@ export class OAuthConsentComponent {
             { skipBrowserRedirect: true }
           );
 
-    if (response.error || !response.data?.redirect_url) {
+    const redirect = safeRedirectUrl(response.data?.redirect_url);
+
+    if (response.error || !redirect) {
       this.error.set(response.error?.message ?? 'OAuth redirect is missing.');
       this.deciding.set(false);
 
       return;
     }
 
-    this.document.location.assign(response.data.redirect_url);
+    this.document.location.assign(redirect);
   }
 
   private async load(): Promise<void> {
@@ -75,7 +119,7 @@ export class OAuthConsentComponent {
     }
 
     if (!this.authorizationId) {
-      this.error.set('Missing authorization_id.');
+      this.error.set('Missing or invalid authorization_id.');
       this.loading.set(false);
 
       return;
@@ -94,7 +138,14 @@ export class OAuthConsentComponent {
     }
 
     if ('redirect_url' in data) {
-      if (data.redirect_url) this.document.location.assign(data.redirect_url);
+      const redirect = safeRedirectUrl(data.redirect_url);
+
+      if (redirect) {
+        this.document.location.assign(redirect);
+      } else {
+        this.error.set('OAuth redirect is invalid.');
+        this.loading.set(false);
+      }
 
       return;
     }
@@ -102,4 +153,8 @@ export class OAuthConsentComponent {
     this.details.set(data);
     this.loading.set(false);
   }
+}
+
+function validAuthorizationId(value: string | null): string | null {
+  return value && AUTHORIZATION_ID.test(value) ? value : null;
 }

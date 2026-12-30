@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { NgOptimizedImage } from '@angular/common';
 import { IconComponent } from '../../core/ui/icon.component';
 import { AppDatePipe } from '../../core/time/date-format';
-import { Component, signal } from '@angular/core';
+import { Component, computed, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, RouterLink, RouterOutlet } from '@angular/router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -50,6 +50,12 @@ describe('AppViewportComponent theme toggle', () => {
 
   const selectedWorkspaceId = signal<string | null>(null);
 
+  const colorTheme = computed(
+    () =>
+      workspaceItems().find((item) => item.id === selectedWorkspaceId())
+        ?.colorTheme ?? null
+  );
+
   const selectWorkspace = vi.fn((id: string | null) =>
     selectedWorkspaceId.set(id)
   );
@@ -62,7 +68,9 @@ describe('AppViewportComponent theme toggle', () => {
     checkAdminAccess.mockClear();
     selectedWorkspaceId.set(null);
     selectWorkspace.mockClear();
-    workspaceItems.set([{ id: 'work-id', name: 'Work', kind: 'work' }]);
+    workspaceItems.set([
+      { id: 'work-id', name: 'Work', kind: 'work', colorTheme: 'ocean' },
+    ]);
 
     await TestBed.configureTestingModule({
       imports: [AppViewportComponent],
@@ -102,6 +110,7 @@ describe('AppViewportComponent theme toggle', () => {
           useValue: {
             list: workspaceItems.asReadonly(),
             selectedWorkspaceId: selectedWorkspaceId.asReadonly(),
+            colorTheme,
             select: selectWorkspace,
           },
         },
@@ -309,9 +318,28 @@ describe('AppViewportComponent theme toggle', () => {
     }
   });
 
+  it('colors the app like the selected workspace and restores it on leave', () => {
+    const fixture = TestBed.createComponent(AppViewportComponent);
+
+    const accent = () =>
+      document.body.style.getPropertyValue('--color-primary');
+
+    fixture.detectChanges();
+    expect(accent()).toBe('');
+
+    selectedWorkspaceId.set('work-id');
+    fixture.detectChanges();
+    expect(accent()).toMatch(/^#[0-9a-f]{6}$/);
+
+    fixture.destroy();
+    expect(accent()).toBe('');
+  });
+
   it('keeps long workspace names available in the trigger tooltip', () => {
     const name = 'A workspace with a much longer name';
-    workspaceItems.set([{ id: 'work-id', name, kind: 'work' }]);
+    workspaceItems.set([
+      { id: 'work-id', name, kind: 'work', colorTheme: 'ocean' },
+    ]);
     selectedWorkspaceId.set('work-id');
     const fixture = TestBed.createComponent(AppViewportComponent);
     fixture.detectChanges();

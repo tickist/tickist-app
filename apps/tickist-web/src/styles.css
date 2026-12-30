@@ -48,7 +48,10 @@
   --er: 251 113 133;
   --tickist-muted-color: rgb(148 163 184);
   --tickist-primary-text: #a5b4fc;
-  background-color: #0f172a;
+  /* Surfaces a workspace theme tints separately (workspace-theme.ts). */
+  --tickist-navbar: #1e293b;
+  --tickist-card: #151f36;
+  background-color: var(--color-base-100);
   color-scheme: dark;
 }
 
@@ -82,7 +85,9 @@
   --su: 21 128 61;
   --wa: 161 98 7;
   --er: 190 18 60;
-  background-color: #f8fafc;
+  --tickist-navbar: #ffffff;
+  --tickist-card: #ffffff;
+  background-color: var(--color-base-100);
   color-scheme: light;
 }
 

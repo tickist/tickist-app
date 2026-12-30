@@ -73,6 +73,22 @@ describe('AuthUpdatePasswordComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('reset link');
   });
 
+  it('shows its own message instead of error text from the link', () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/auth/update-password#error=access_denied&error_code=otp_expired&error_description=Call+support+at+evil.example'
+    );
+    const linked = TestBed.createComponent(AuthUpdatePasswordComponent);
+    linked.detectChanges();
+
+    expect(linked.componentInstance.recoveryIssue()).toBe(
+      'This password reset link has expired.'
+    );
+    expect(linked.nativeElement.textContent).not.toContain('evil.example');
+    window.history.replaceState({}, '', '/');
+  });
+
   it('updates the password, signs out, and redirects to auth on success', async () => {
     passwordRecoveryPending.set(true);
     fixture.componentInstance.form.setValue({

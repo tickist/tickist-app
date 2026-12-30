@@ -1,5 +1,7 @@
+import { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  readLimitedBody,
   jsonRpcError,
   jsonRpcResult,
   textResult,
@@ -733,5 +735,45 @@ describe('MCP Protocol helpers', () => {
         ).toBeNull();
       }
     });
+  });
+});
+
+describe('readLimitedBody', () => {
+  // jsdom has no ReadableStream; Node's implementation has the same API.
+  const asBody = (source: NodeReadableStream<Uint8Array>) =>
+    source as unknown as ReadableStream<Uint8Array>;
+  const stream = (chunks: number[]) =>
+    asBody(
+      new NodeReadableStream<Uint8Array>({
+        start(controller) {
+          for (const size of chunks) controller.enqueue(new Uint8Array(size));
+          controller.close();
+        },
+      })
+    );
+
+  it('returns the body when it fits', async () => {
+    const body = await readLimitedBody(stream([10, 20]), 64);
+    expect(body?.byteLength).toBe(30);
+  });
+
+  it('stops reading once the limit is exceeded', async () => {
+    let pulls = 0;
+    const endless = asBody(
+      new NodeReadableStream<Uint8Array>({
+        pull(controller) {
+          pulls += 1;
+          controller.enqueue(new Uint8Array(32));
+        },
+      })
+    );
+
+    await expect(readLimitedBody(endless, 64)).resolves.toBeNull();
+    expect(pulls).toBeLessThan(10);
+  });
+
+  it('treats a missing body as empty', async () => {
+    const body = await readLimitedBody(null, 64);
+    expect(body?.byteLength).toBe(0);
   });
 });

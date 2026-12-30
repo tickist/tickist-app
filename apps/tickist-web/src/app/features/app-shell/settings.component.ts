@@ -40,6 +40,7 @@ import {
   SheetScaffoldTab,
 } from '../../core/ui/sheet-scaffold.component';
 import { ThemedSelectComponent } from '../../core/ui/themed-select.component';
+import { WorkspaceThemePickerComponent } from './workspace-theme-picker.component';
 import {
   FOCUS_LIMIT_DEFAULT_MINUTES,
   FOCUS_LIMIT_MAX_MINUTES,
@@ -79,6 +80,7 @@ const WEEKDAY_OPTIONS: WeekdayOption[] = [
     ReactiveFormsModule,
     SheetScaffoldComponent,
     ThemedSelectComponent,
+    WorkspaceThemePickerComponent,
     AppDatePipe,
     RouterLink,
     TurnstileWidgetComponent,
@@ -203,6 +205,16 @@ export class SettingsComponent {
       this.toasts.success('Workspace renamed.');
     }
   }
+
+  async changeWorkspaceTheme(
+    workspaceId: string,
+    colorTheme: string
+  ): Promise<void> {
+    this.workspaceError.set(
+      await this.workspaces.setColorTheme(workspaceId, colorTheme)
+    );
+  }
+
   readonly passwordUpdating = signal(false);
   readonly passwordError = signal<string | null>(null);
   readonly avatarUploading = signal(false);

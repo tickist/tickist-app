@@ -1,7 +1,13 @@
 # Workers Static Assets headers for paths served without running the Worker
 # (see run_worker_first in wrangler.toml). The Worker sets headers elsewhere.
+# A missing path here is answered with the SPA index.html, so these paths must
+# refuse framing like the Worker's responses do.
 /assets/*
   X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Content-Security-Policy: frame-ancestors 'none'
 
 /images/*
   X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Content-Security-Policy: frame-ancestors 'none'

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { User } from '@supabase/supabase-js';
 import { SUPABASE_CLIENT } from '../../config/supabase.provider';
 import { SupabaseAuthService } from './supabase-auth.service';
+import { takeEmailLinkRequest } from './email-link-requests';
 import { SupabaseSessionService } from './supabase-session.service';
 
 describe('SupabaseAuthService changePasswordWithCurrentPassword', () => {
@@ -97,6 +98,39 @@ describe('SupabaseAuthService changePasswordWithCurrentPassword', () => {
     });
   });
 
+  it('remembers that this browser asked for the sign-up and reset links', async () => {
+    localStorage.clear();
+    signUpMock.mockResolvedValue({ data: {}, error: null });
+    resetPasswordForEmailMock.mockResolvedValue({ error: null });
+
+    await service.signUpWithPassword({
+      email: 'New@tickist.dev',
+      password: 'Password123!',
+      timezone: 'Europe/Warsaw',
+      legalVersion: 'test-v1',
+      termsAccepted: true,
+    });
+    await service.sendPasswordReset('reset@tickist.dev');
+
+    expect(takeEmailLinkRequest('new@tickist.dev')).toBe(true);
+    expect(takeEmailLinkRequest('reset@tickist.dev')).toBe(true);
+  });
+
+  it('does not remember a sign-up that Supabase Auth refused', async () => {
+    localStorage.clear();
+    signUpMock.mockResolvedValue({ data: {}, error: { message: 'captcha' } });
+
+    await service.signUpWithPassword({
+      email: 'refused@tickist.dev',
+      password: 'Password123!',
+      timezone: 'Europe/Warsaw',
+      legalVersion: 'test-v1',
+      termsAccepted: true,
+    });
+
+    expect(takeEmailLinkRequest('refused@tickist.dev')).toBe(false);
+  });
+
   it('falls back to Warsaw for an invalid signup timezone', async () => {
     signUpMock.mockResolvedValue({ data: {}, error: null });
 
@@ -151,10 +185,25 @@ describe('SupabaseAuthService changePasswordWithCurrentPassword', () => {
     });
     expect(updateUserMock).toHaveBeenCalledWith({
       password: 'Updated123!',
+      current_password: 'Current123!',
     });
     expect(signInWithPasswordMock.mock.invocationCallOrder[0]).toBeLessThan(
       updateUserMock.mock.invocationCallOrder[0]
     );
+  });
+
+  it('rejects when Supabase Auth refuses the current password', async () => {
+    signInWithPasswordMock.mockResolvedValue({ error: null });
+    updateUserMock.mockResolvedValue({
+      error: new Error('Current password required when setting new password.'),
+    });
+
+    await expect(
+      service.changePasswordWithCurrentPassword({
+        currentPassword: 'Current123!',
+        newPassword: 'Updated123!',
+      })
+    ).rejects.toThrow('Current password required');
   });
 
   it('does not clear the session when current password verification fails', async () => {

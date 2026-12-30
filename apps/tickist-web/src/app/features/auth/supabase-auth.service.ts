@@ -3,6 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import type { AuthResponse } from '@supabase/supabase-js';
 import { SUPABASE_CLIENT } from '../../config/supabase.provider';
 import { SupabaseSessionService } from './supabase-session.service';
+import { rememberEmailLinkRequest } from './email-link-requests';
 
 export interface SignInPayload {
   email: string;
@@ -67,7 +68,7 @@ export class SupabaseAuthService {
 
     const client = this.ensureClient();
 
-    return client.auth.signUp({
+    const response = await client.auth.signUp({
       email: payload.email,
       password: payload.password,
       options: {
@@ -79,6 +80,12 @@ export class SupabaseAuthService {
         },
       },
     });
+
+    if (!response.error) {
+      rememberEmailLinkRequest(payload.email);
+    }
+
+    return response;
   }
 
   async sendPasswordReset(
@@ -96,6 +103,8 @@ export class SupabaseAuthService {
     if (error) {
       throw error;
     }
+
+    rememberEmailLinkRequest(email);
   }
 
   async updatePassword(password: string): Promise<void> {
@@ -127,7 +136,16 @@ export class SupabaseAuthService {
       throw new Error('Current password is incorrect.');
     }
 
-    await this.updatePassword(payload.newPassword);
+    // Supabase Auth verifies current_password itself, so the browser check
+    // above is not the only barrier for a holder of the access token.
+    const { error } = await client.auth.updateUser({
+      password: payload.newPassword,
+      current_password: payload.currentPassword,
+    });
+
+    if (error) {
+      throw error;
+    }
   }
 
   async updateProfileMetadata(patch: {

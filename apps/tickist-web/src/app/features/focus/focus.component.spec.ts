@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fixtureHost, requiredElement } from '../../../testing/dom';
 import { ToastService } from '../../core/ui/toast.service';
 import { ProjectDataService } from '../../data/project-data.service';
+import { WorkspaceDataService } from '../../data/workspace-data.service';
 import { TaskDataService } from '../../data/task-data.service';
 import { TimeTrackingService } from '../../data/time-tracking.service';
 import { AppViewStateService } from '../app-shell/app-view-state.service';
@@ -77,6 +78,10 @@ function setup(
     providers: [
       { provide: TimeTrackingService, useValue: timer },
       { provide: TaskDataService, useValue: tasks },
+      {
+        provide: WorkspaceDataService,
+        useValue: { colorTheme: signal(null) },
+      },
       { provide: ProjectDataService, useValue: { list: signal([]) } },
       { provide: ToastService, useValue: toasts },
       { provide: Router, useValue: router },
