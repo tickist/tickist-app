@@ -64,6 +64,25 @@ If a production database password is found in a public artifact, treat it as com
 
 Read `DEPLOY.md` and `docs/EMAIL.md` before changing production email, scheduler, or secret configuration.
 
+### Versions and GitHub Releases
+
+The major version names the generation of the application:
+
+| Version | Period              | Platform                                                             |
+| ------- | ------------------- | -------------------------------------------------------------------- |
+| 1.x     | 2017 to August 2019 | Angular client with a Docker setup                                   |
+| 2.x     | 2019 to 2025        | Angular with Firebase                                                |
+| 3.x     | From 2026           | Angular with Supabase and Cloudflare Workers; the current generation |
+
+Versions 1.x and 2.x are names given in hindsight. The Git tags from those years keep their original names, from `0.5` to `1.0.0-beta.13`.
+
+Raise the minor version for a release with visible new features and the patch version for fixes worth announcing. Not every production deployment needs a release. To publish one:
+
+1. Run `npm version <version> --no-git-tag-version` on `develop` and ship it to `master` with the release.
+2. After the production deployment succeeds, publish a GitHub Release tagged `v<version>` on `master`, with notes written for users.
+
+GitHub Releases are the changelog, so there is no separate `CHANGELOG.md`.
+
 ### Workflow supply chain
 
 Every action in `.github/workflows/*.yml` is pinned to a full commit SHA with the release tag in a trailing comment. Dependabot (`.github/dependabot.yml`) proposes weekly updates against `develop`; review the upstream release before merging. `supabase/setup-cli` installs an exact Supabase CLI version, and Wrangler runs from the lockfile devDependency (`npx wrangler`), so CI never fetches an unpinned `latest` release.

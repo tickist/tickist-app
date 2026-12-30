@@ -1,6 +1,6 @@
 {
   "name": "@tickist/source",
-  "version": "0.0.0",
+  "version": "3.0.0",
   "license": "MIT",
   "engines": {
     "node": ">=24.15.0 <25"
