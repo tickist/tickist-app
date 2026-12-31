@@ -450,5 +450,7 @@
   </div>
   @if (showTaskFab()) {
   <app-task-fab></app-task-fab>
-  }
+  } @if (composerRequest(); as request) { @defer {
+  <app-composer-dialog [request]="request" />
+  } }
 </section>

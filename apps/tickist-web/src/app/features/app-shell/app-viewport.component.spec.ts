@@ -468,21 +468,15 @@ describe('AppViewportComponent theme toggle', () => {
 });
 
 describe('app viewport route helpers', () => {
-  it('treats sheet routes with query params as sheets', () => {
-    assert.equal(isSheetRoute('/app/project/new?projectType=active'), true);
-    assert.equal(isSheetRoute('/app/task/new?projectId=project-1'), true);
-    assert.equal(isSheetRoute('/app/project/project-1/edit?from=menu'), true);
+  it('treats settings as the only sheet route', () => {
+    assert.equal(isSheetRoute('/app/settings?tab=account'), true);
+    assert.equal(isSheetRoute('/app/tasks?task=new'), false);
   });
 
-  it('does not remember sheet routes with query params as app return urls', () => {
-    assert.equal(
-      isRememberedAppUrl('/app/project/new?projectType=active'),
-      false
-    );
-    assert.equal(
-      isRememberedAppUrl('/app/task/new?projectId=project-1'),
-      false
-    );
+  it('does not remember settings or open composers as app return urls', () => {
+    assert.equal(isRememberedAppUrl('/app/settings'), false);
+    assert.equal(isRememberedAppUrl('/app/tasks/project-1?task=new'), false);
+    assert.equal(isRememberedAppUrl('/app?project=project-1'), false);
     assert.equal(isRememberedAppUrl('/app/tasks/project-1?filter=done'), true);
   });
 });

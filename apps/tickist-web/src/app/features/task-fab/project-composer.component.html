@@ -5,6 +5,7 @@
   [activeTab]="activeTab()"
   testId="project-composer-sheet"
   closeAriaLabel="Close project panel"
+  closeLabel="Cancel"
   (tabChange)="selectTab($event)"
   (panelClose)="dismiss.emit()"
 >
@@ -20,6 +21,7 @@
             class="sheet-input"
             formControlName="name"
             placeholder="Project name, e.g. Nowy projekt"
+            data-initial-focus
           />
         </label>
 

@@ -148,6 +148,13 @@ async function expectSharedSheetLayout(
   await expect(host.locator('.sheet-shell__panel-scroll')).toBeVisible();
   await expect(host.locator('.sheet-shell__footer')).toHaveCount(1);
 
+  // Composers open as a modal dialog centred over the current view.
+  await expect(page.getByTestId('composer-dialog')).toHaveJSProperty(
+    'open',
+    true
+  );
+  await expect(host.getByTestId('sheet-dismiss')).toBeVisible();
+
   const viewport = page.viewportSize();
   const box = await sheet.boundingBox();
 
@@ -155,7 +162,9 @@ async function expectSharedSheetLayout(
     throw new Error('Shared sheet layout could not be measured.');
   }
 
-  expect(box.x + box.width / 2).toBeGreaterThanOrEqual(viewport.width / 2);
+  expect(
+    Math.abs(box.x + box.width / 2 - viewport.width / 2)
+  ).toBeLessThanOrEqual(16);
 }
 
 async function setProjectFilter(

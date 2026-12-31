@@ -527,18 +527,23 @@ textarea::placeholder {
       border-radius: 1.25rem;
     }
 
-    .sheet-footer-actions,
-    .sheet-footer-actions__group {
+    .sheet-footer-actions {
       flex-direction: column;
       align-items: stretch;
     }
 
     .sheet-footer-actions__group {
+      flex-wrap: wrap;
       margin-left: 0;
     }
 
     .sheet-shell__button {
       width: 100%;
+    }
+
+    .sheet-footer-actions__group .sheet-shell__button {
+      flex: 1 1 auto;
+      width: auto;
     }
   }
 }

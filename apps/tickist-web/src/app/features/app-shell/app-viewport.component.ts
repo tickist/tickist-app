@@ -30,6 +30,8 @@ import { EmailMonitoringService } from '../../data/email-monitoring.service';
 import { AppViewStateService } from './app-view-state.service';
 import { AppSidebarComponent } from './app-sidebar.component';
 import { TaskFabComponent } from '../task-fab/task-fab.component';
+import { composerRequestFromUrl } from '../task-fab/composer-modal.service';
+import { ComposerDialogComponent } from '../task-fab/composer-dialog.component';
 import { filter, Subscription } from 'rxjs';
 import { ThemeService } from '../../core/ui/theme.service';
 import {
@@ -63,6 +65,7 @@ import { TaskDataService } from '../../data/task-data.service';
     NgOptimizedImage,
     AppSidebarComponent,
     TaskFabComponent,
+    ComposerDialogComponent,
     ProjectIconComponent,
     ModalDialogDirective,
     AnchoredPopoverDirective,
@@ -157,6 +160,9 @@ export class AppViewportComponent implements OnDestroy {
     this.isDarkTheme() ? 'Switch to light theme' : 'Switch to dark theme'
   );
   readonly showTaskFab = computed(() => !isSheetRoute(this.currentUrl()));
+  readonly composerRequest = computed(() =>
+    composerRequestFromUrl(this.currentUrl())
+  );
   readonly buildCommit = environment.buildCommit;
   readonly buildCommitShort = shortCommit(environment.buildCommit);
 
@@ -408,34 +414,12 @@ export function isRememberedAppUrl(url: string): boolean {
     return false;
   }
 
-  if (path === '/app/settings') {
-    return false;
-  }
-
-  if (path === '/app/task/new' || /^\/app\/task\/[^/]+\/edit$/.test(path)) {
-    return false;
-  }
-
-  if (
-    path === '/app/project/new' ||
-    /^\/app\/project\/[^/]+\/edit$/.test(path)
-  ) {
-    return false;
-  }
-
-  return true;
+  // A URL with an open composer would reopen it when returned to.
+  return path !== '/app/settings' && composerRequestFromUrl(url) === null;
 }
 
 export function isSheetRoute(url: string): boolean {
-  const path = normalizeAppUrlPath(url);
-
-  return (
-    path === '/app/settings' ||
-    path === '/app/task/new' ||
-    /^\/app\/task\/[^/]+\/edit$/.test(path) ||
-    path === '/app/project/new' ||
-    /^\/app\/project\/[^/]+\/edit$/.test(path)
-  );
+  return normalizeAppUrlPath(url) === '/app/settings';
 }
 
 function normalizeAppUrlPath(url: string): string {

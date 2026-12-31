@@ -12,7 +12,8 @@ import {
  * browser provides the inert page, focus containment, Esc and focus return.
  * Add `closedby="any"` for light dismiss; browsers without `closedby` get the
  * pointer fallback below. `dialogClosed` fires however the dialog closed, so
- * the owner can reset its state.
+ * the owner can reset its state. Handle `cancel` to save or veto a close the
+ * user asked for.
  */
 @Directive({
   selector: 'dialog[appModalDialog]',
@@ -58,10 +59,22 @@ export class ModalDialogDirective {
       this.pressStartedOutside &&
       this.isOutside(event)
     ) {
-      this.dialog.close();
+      this.dismiss();
     }
 
     this.pressStartedOutside = false;
+  }
+
+  // Native light dismiss fires `cancel` before closing, which lets the owner
+  // save or veto; requestClose() does the same where it exists.
+  private dismiss(): void {
+    const prototype: object = HTMLDialogElement.prototype;
+
+    if ('requestClose' in prototype) {
+      this.dialog.requestClose();
+    } else {
+      this.dialog.close();
+    }
   }
 
   private isOutside(event: PointerEvent): boolean {

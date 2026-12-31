@@ -29,6 +29,13 @@ export class SheetScaffoldComponent {
   readonly activeTab = input<string | null>(null);
   readonly testId = input<string | null>(null);
   readonly closeAriaLabel = input('Close panel');
+  /**
+   * `dialog` fills a modal dialog: a close button in the header corner and a
+   * labelled one in the footer. `page` is an ordinary page section with a
+   * Back button instead.
+   */
+  readonly variant = input<'dialog' | 'page'>('dialog');
+  readonly closeLabel = input('Close');
 
   readonly hasTabs = computed(() => this.tabs().length > 0);
   private readonly instanceId = nextSheetId++;

@@ -1,5 +1,15 @@
-<div class="sheet-shell" [attr.data-testid]="testId()">
+<div
+  class="sheet-shell"
+  [class.sheet-shell--page]="variant() === 'page'"
+  [attr.data-testid]="testId()"
+>
   <header class="sheet-shell__header">
+    @if (variant() === 'page') {
+    <button type="button" class="sheet-shell__back" (click)="requestClose()">
+      <span aria-hidden="true">←</span>
+      Back
+    </button>
+    }
     <div class="sheet-shell__heading">
       @if (eyebrow()) {
       <span class="sheet-shell__eyebrow">{{ eyebrow() }}</span>
@@ -7,6 +17,7 @@
       <h2 class="sheet-shell__title">{{ title() }}</h2>
       }
     </div>
+    @if (variant() === 'dialog') {
     <button
       type="button"
       class="sheet-shell__close"
@@ -15,6 +26,7 @@
     >
       ×
     </button>
+    }
   </header>
 
   <div class="sheet-shell__body" [class.sheet-shell__body--single]="!hasTabs()">
@@ -53,6 +65,16 @@
   </div>
 
   <footer class="sheet-shell__footer">
+    @if (variant() === 'dialog') {
+    <button
+      type="button"
+      class="sheet-shell__button sheet-shell__button--ghost sheet-shell__dismiss"
+      data-testid="sheet-dismiss"
+      (click)="requestClose()"
+    >
+      {{ closeLabel() }}
+    </button>
+    }
     <ng-content select="[sheet-footer]"></ng-content>
   </footer>
 </div>

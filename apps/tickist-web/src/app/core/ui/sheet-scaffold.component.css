@@ -4,6 +4,8 @@
   min-height: 0;
 }
 
+/* Dialog variant: fills the modal dialog that hosts it, which casts the
+   shadow and clips the corners. */
 .sheet-shell {
   display: flex;
   flex-direction: column;
@@ -19,9 +21,14 @@
       transparent 32%
     ),
     linear-gradient(180deg, rgb(var(--b2)), rgb(var(--b3) / 0.98));
-  box-shadow: 0 26px 70px rgb(0 0 0 / 0.34),
-    inset 0 1px 0 rgb(255 255 255 / 0.04);
   overflow: hidden;
+}
+
+/* Page variant: a plain section of the page, like the other app views. */
+.sheet-shell--page {
+  border-color: rgb(var(--bc) / 0.1);
+  border-radius: 1rem;
+  background: rgb(var(--b2));
 }
 
 .sheet-shell__header,
@@ -44,6 +51,42 @@
 
 .sheet-shell__heading {
   min-width: 0;
+}
+
+.sheet-shell--page .sheet-shell__header {
+  justify-content: flex-start;
+}
+
+.sheet-shell--page .sheet-shell__footer:empty {
+  display: none;
+}
+
+.sheet-shell__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
+  min-height: 2.5rem;
+  padding: 0.45rem 0.9rem;
+  border: 1px solid rgb(var(--bc) / 0.16);
+  border-radius: 999px;
+  background: transparent;
+  color: rgb(var(--bc) / 0.82);
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background-color 0.18s ease,
+    color 0.18s ease;
+}
+
+.sheet-shell__back:hover,
+.sheet-shell__back:focus-visible {
+  border-color: rgb(var(--bc) / 0.3);
+  background: rgb(var(--bc) / 0.08);
+  color: rgb(var(--bc));
+}
+
+.sheet-shell__dismiss {
+  flex-shrink: 0;
 }
 
 .sheet-shell__eyebrow {
@@ -180,13 +223,21 @@
 }
 
 @media (max-width: 640px) {
-  .sheet-shell {
-    border-radius: 22px;
+  /* The hosting dialog is full screen here, so the frame goes away. */
+  .sheet-shell:not(.sheet-shell--page) {
+    border: 0;
+    border-radius: 0;
   }
 
   .sheet-shell__header,
   .sheet-shell__footer {
     padding: 1rem;
+  }
+
+  .sheet-shell__footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: 0.75rem;
   }
 
   .sheet-shell__panel-scroll {

@@ -93,4 +93,33 @@ describe('ModalDialogDirective', () => {
     expect(dialog.open).toBe(false);
     expect(fixture.componentInstance.open()).toBe(false);
   });
+
+  it('asks to close on light dismiss, so the owner can save or veto', () => {
+    const requestClose = vi.fn();
+
+    Object.defineProperty(prototype, 'requestClose', {
+      configurable: true,
+      value: requestClose,
+    });
+
+    const { fixture, dialog } = setup();
+
+    fixture.componentInstance.open.set(true);
+    fixture.detectChanges();
+    vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue(
+      DOMRect.fromRect({ x: 100, y: 100, width: 200, height: 200 })
+    );
+
+    dialog.dispatchEvent(
+      new PointerEvent('pointerdown', { clientX: 10, clientY: 10 })
+    );
+    dialog.dispatchEvent(
+      new PointerEvent('pointerup', { clientX: 10, clientY: 10 })
+    );
+
+    expect(requestClose).toHaveBeenCalledOnce();
+    expect(dialog.open).toBe(true);
+
+    Reflect.deleteProperty(prototype, 'requestClose');
+  });
 });

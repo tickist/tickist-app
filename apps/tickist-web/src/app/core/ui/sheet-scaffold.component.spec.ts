@@ -16,6 +16,8 @@ import { SheetScaffoldComponent } from './sheet-scaffold.component';
       eyebrow="Editor"
       title="Shared sheet"
       testId="shared-sheet"
+      closeLabel="Cancel"
+      [variant]="variant"
       [tabs]="tabs"
       [activeTab]="activeTab"
       (tabChange)="onTabChange($event)"
@@ -36,6 +38,7 @@ class TestHostComponent {
     { key: 'extra', label: 'Extra', icon: 'extra' },
   ];
   activeTab = 'general';
+  variant: 'dialog' | 'page' = 'dialog';
   readonly onTabChange = vi.fn();
   readonly onClose = vi.fn();
 }
@@ -80,6 +83,36 @@ describe('SheetScaffoldComponent', () => {
     closeButton.click();
 
     expect(host.onTabChange).toHaveBeenCalledWith('extra');
+    expect(host.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('repeats the close action as a labelled footer button', () => {
+    const dismiss = requiredElement(
+      fixtureHost(fixture),
+      '.sheet-shell__footer .sheet-shell__dismiss',
+      HTMLButtonElement
+    );
+
+    expect(dismiss.textContent.trim()).toBe('Cancel');
+
+    dismiss.click();
+
+    expect(host.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('swaps the close buttons for Back on a page', () => {
+    fixture = TestBed.createComponent(TestHostComponent);
+    host = fixture.componentInstance;
+    host.variant = 'page';
+    fixture.detectChanges();
+
+    const root = fixtureHost(fixture);
+
+    expect(root.querySelector('.sheet-shell__close')).toBeNull();
+    expect(root.querySelector('.sheet-shell__dismiss')).toBeNull();
+
+    requiredElement(root, '.sheet-shell__back', HTMLButtonElement).click();
+
     expect(host.onClose).toHaveBeenCalledTimes(1);
   });
 

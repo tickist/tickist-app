@@ -1,0 +1,38 @@
+<dialog
+  class="composer-dialog"
+  [class.composer-dialog--compact]="missing()"
+  data-testid="composer-dialog"
+  [attr.aria-label]="label()"
+  [attr.closedby]="closedBy()"
+  [appModalDialog]="ready()"
+  (cancel)="onCancel($event)"
+  (dialogClosed)="close()"
+  (input)="markTyped()"
+>
+  @if (taskPreset(); as preset) {
+  <app-task-composer
+    [preset]="preset"
+    (dismiss)="close()"
+    (created)="close()"
+  ></app-task-composer>
+  } @else { @if (projectPreset(); as preset) {
+  <app-project-composer
+    [preset]="preset"
+    (dismiss)="close()"
+    (created)="close()"
+  ></app-project-composer>
+  } @else {
+  <div class="composer-dialog__empty">
+    <p class="composer-dialog__message">
+      {{ request().kind === 'task' ? 'Task' : 'Project' }} not found.
+    </p>
+    <button
+      type="button"
+      class="sheet-shell__button sheet-shell__button--ghost"
+      (click)="close()"
+    >
+      Close
+    </button>
+  </div>
+  } }
+</dialog>

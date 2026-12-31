@@ -1,8 +1,8 @@
-import { Injectable, inject } from '@angular/core';
-import { Params, Router } from '@angular/router';
+import { Location } from '@angular/common';
+import { Injectable, inject, signal } from '@angular/core';
+import { Params, Router, UrlTree } from '@angular/router';
 import { Project } from '../../data/project-data.service';
 import { Task } from '../../data/task-data.service';
-import { AppViewStateService } from '../app-shell/app-view-state.service';
 
 export type ProjectComposerMode = 'create' | 'edit';
 
@@ -29,51 +29,157 @@ export interface TaskComposerPreset {
   };
 }
 
+export const TASK_COMPOSER_PARAM = 'task';
+
+export const PROJECT_COMPOSER_PARAM = 'project';
+
+export const NEW_COMPOSER_VALUE = 'new';
+
+/** The composer dialog a URL asks for; `id` is null when creating. */
+export interface ComposerRequest {
+  kind: 'task' | 'project';
+  id: string | null;
+}
+
+export function composerRequestFromUrl(url: string): ComposerRequest | null {
+  if (!pathOf(url).startsWith('/app')) return null;
+
+  const params = new URLSearchParams(queryOf(url));
+
+  for (const kind of ['task', 'project'] as const) {
+    const value = params.get(
+      kind === 'task' ? TASK_COMPOSER_PARAM : PROJECT_COMPOSER_PARAM
+    );
+
+    if (value) {
+      return { kind, id: value === NEW_COMPOSER_VALUE ? null : value };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Task and project composers are modal dialogs over the current view. The URL
+ * carries which one is open (`?task=new`, `?task=<id>`, `?project=...`), so
+ * reload, links and the browser's back button keep working.
+ */
 @Injectable({ providedIn: 'root' })
 export class ComposerModalService {
   private readonly router = inject(Router);
-  private readonly viewState = inject(AppViewStateService);
+  private readonly location = inject(Location);
+  private readonly taskDefaultsSignal =
+    signal<TaskComposerPreset['defaults']>(undefined);
+  private readonly projectDefaultsSignal =
+    signal<ProjectComposerPreset['defaults']>(undefined);
+  // The URL a composer was opened over; closing then goes back in history.
+  private openedOver: string | null = null;
+
+  readonly taskDefaults = this.taskDefaultsSignal.asReadonly();
+  readonly projectDefaults = this.projectDefaultsSignal.asReadonly();
 
   async openTaskModal(
     preset: TaskComposerPreset = { mode: 'create' }
   ): Promise<void> {
     if (preset.mode === 'edit' && preset.task) {
-      await this.router.navigate(['/app/task', preset.task.id, 'edit']);
+      await this.open(TASK_COMPOSER_PARAM, preset.task.id);
 
       return;
     }
 
-    const defaults = withActiveProjectDefault(preset.defaults, this.router.url);
-    await this.router.navigate(['/app/task/new'], {
-      queryParams: buildTaskQueryParams(defaults),
-    });
+    this.taskDefaultsSignal.set(
+      withActiveProjectDefault(preset.defaults, this.router.url)
+    );
+    await this.open(TASK_COMPOSER_PARAM, NEW_COMPOSER_VALUE);
   }
 
   async closeTaskModal(): Promise<void> {
-    await this.navigateBack();
+    await this.close();
   }
 
   async openProjectModal(preset: ProjectComposerPreset): Promise<void> {
     if (preset.mode === 'edit' && preset.project) {
-      await this.router.navigate(['/app/project', preset.project.id, 'edit']);
+      await this.open(PROJECT_COMPOSER_PARAM, preset.project.id);
 
       return;
     }
 
-    await this.router.navigate(['/app/project/new'], {
-      queryParams: buildProjectQueryParams(preset.defaults),
-    });
+    this.projectDefaultsSignal.set(preset.defaults);
+    await this.open(PROJECT_COMPOSER_PARAM, NEW_COMPOSER_VALUE);
   }
 
   async closeProjectModal(): Promise<void> {
-    await this.navigateBack();
+    await this.close();
   }
 
-  private async navigateBack(): Promise<void> {
+  /** Default project for a new task opened straight from a URL. */
+  taskDefaultsForUrl(url: string): TaskComposerPreset['defaults'] {
+    return withActiveProjectDefault(undefined, url);
+  }
+
+  async close(): Promise<void> {
+    const current = this.router.url;
+
+    if (!composerRequestFromUrl(current)) return;
+
+    const underlying = this.withComposerParam(current, null, null);
+    const openedOver = this.openedOver;
+
+    this.openedOver = null;
+
+    if (openedOver === this.router.serializeUrl(underlying)) {
+      this.location.back();
+
+      return;
+    }
+
+    await this.router.navigateByUrl(underlying, { replaceUrl: true });
+  }
+
+  private async open(param: string, value: string): Promise<void> {
+    const current = this.router.url;
+    const alreadyOpen = composerRequestFromUrl(current) !== null;
+
+    if (!alreadyOpen) {
+      this.openedOver = this.router.serializeUrl(
+        this.withComposerParam(current, null, null)
+      );
+    }
+
     await this.router.navigateByUrl(
-      this.viewState.lastNonSheetAppUrl() ?? '/app'
+      this.withComposerParam(current, param, value),
+      { replaceUrl: alreadyOpen }
     );
   }
+
+  private withComposerParam(
+    url: string,
+    param: string | null,
+    value: string | null
+  ): UrlTree {
+    const tree = this.router.parseUrl(url);
+    const queryParams: Params = { ...tree.queryParams };
+
+    delete queryParams[TASK_COMPOSER_PARAM];
+    delete queryParams[PROJECT_COMPOSER_PARAM];
+
+    if (param && value) queryParams[param] = value;
+
+    tree.queryParams = queryParams;
+
+    return tree;
+  }
+}
+
+function pathOf(url: string): string {
+  return url.split(/[?#]/, 1)[0] ?? url;
+}
+
+function queryOf(url: string): string {
+  const withoutFragment = url.split('#', 1)[0] ?? url;
+  const queryStart = withoutFragment.indexOf('?');
+
+  return queryStart === -1 ? '' : withoutFragment.slice(queryStart + 1);
 }
 
 function withActiveProjectDefault(
@@ -94,56 +200,4 @@ function withActiveProjectDefault(
     ...defaults,
     projectId: decodeURIComponent(match[1]),
   };
-}
-
-function buildTaskQueryParams(
-  defaults: TaskComposerPreset['defaults']
-): Params | undefined {
-  if (!defaults) {
-    return undefined;
-  }
-
-  const params: Params = {};
-
-  if (defaults.projectId) {
-    params['projectId'] = defaults.projectId;
-  }
-
-  if (defaults.priority) {
-    params['priority'] = defaults.priority;
-  }
-
-  if (defaults.tags?.length) {
-    params['tags'] = defaults.tags.join(',');
-  }
-
-  return Object.keys(params).length ? params : undefined;
-}
-
-function buildProjectQueryParams(
-  defaults: ProjectComposerPreset['defaults']
-): Params | undefined {
-  if (!defaults) {
-    return undefined;
-  }
-
-  const params: Params = {};
-
-  if (defaults.projectType) {
-    params['projectType'] = defaults.projectType;
-  }
-
-  if (defaults.ancestorId) {
-    params['ancestorId'] = defaults.ancestorId;
-  }
-
-  if (defaults.color) {
-    params['color'] = defaults.color;
-  }
-
-  if (defaults.icon) {
-    params['icon'] = defaults.icon;
-  }
-
-  return Object.keys(params).length ? params : undefined;
 }

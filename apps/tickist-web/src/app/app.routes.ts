@@ -1,10 +1,22 @@
-import { Route } from '@angular/router';
+import { inject } from '@angular/core';
+import { Route, Router, UrlTree } from '@angular/router';
 import { administratorGuard } from './features/admin/admin.guard';
 import { LandingComponent } from './features/landing/landing.component';
 import { supabaseAuthGuard } from './features/auth/auth.guard';
 import { redirectIfAuthenticatedGuard } from './features/auth/redirect-if-authenticated.guard';
 import { NotFoundComponent } from './features/not-found/not-found.component';
 import { blogLocaleGuard } from './features/blog/blog-locale.guard';
+import {
+  NEW_COMPOSER_VALUE,
+  PROJECT_COMPOSER_PARAM,
+  TASK_COMPOSER_PARAM,
+} from './features/task-fab/composer-modal.service';
+
+function composerRedirect(param: string, id: string | undefined): UrlTree {
+  return inject(Router).createUrlTree(['/app'], {
+    queryParams: { [param]: id ?? NEW_COMPOSER_VALUE },
+  });
+}
 
 export const appRoutes: Route[] = [
   {
@@ -97,33 +109,25 @@ export const appRoutes: Route[] = [
             (m) => m.ConnectedAppsComponent
           ),
       },
+      // Composers are dialogs over the current view; their former pages
+      // redirect so old links keep opening them.
       {
         path: 'task/new',
-        loadComponent: () =>
-          import('./features/task-fab/task-composer-page.component').then(
-            (m) => m.TaskComposerPageComponent
-          ),
+        redirectTo: () => composerRedirect(TASK_COMPOSER_PARAM, undefined),
       },
       {
         path: 'task/:taskId/edit',
-        loadComponent: () =>
-          import('./features/task-fab/task-composer-page.component').then(
-            (m) => m.TaskComposerPageComponent
-          ),
+        redirectTo: ({ params }) =>
+          composerRedirect(TASK_COMPOSER_PARAM, params['taskId']),
       },
       {
         path: 'project/new',
-        loadComponent: () =>
-          import('./features/task-fab/project-composer-page.component').then(
-            (m) => m.ProjectComposerPageComponent
-          ),
+        redirectTo: () => composerRedirect(PROJECT_COMPOSER_PARAM, undefined),
       },
       {
         path: 'project/:projectId/edit',
-        loadComponent: () =>
-          import('./features/task-fab/project-composer-page.component').then(
-            (m) => m.ProjectComposerPageComponent
-          ),
+        redirectTo: ({ params }) =>
+          composerRedirect(PROJECT_COMPOSER_PARAM, params['projectId']),
       },
       {
         path: 'tags',

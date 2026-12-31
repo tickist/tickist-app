@@ -178,7 +178,7 @@ describe('SettingsComponent sheet layout', () => {
   it('closes back to the last app route', async () => {
     const closeButton = requiredElement(
       fixtureHost(fixture),
-      '.sheet-shell__close',
+      '.sheet-shell__back',
       HTMLButtonElement
     );
 
@@ -194,7 +194,7 @@ describe('SettingsComponent sheet layout', () => {
 
     const closeButton = requiredElement(
       fixtureHost(fixture),
-      '.sheet-shell__close',
+      '.sheet-shell__back',
       HTMLButtonElement
     );
 

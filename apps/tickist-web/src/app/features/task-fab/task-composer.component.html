@@ -5,6 +5,7 @@
   [activeTab]="activeTab()"
   testId="task-composer-sheet"
   closeAriaLabel="Close task panel"
+  [closeLabel]="editingTask() ? 'Close' : 'Cancel'"
   (tabChange)="selectTab($event)"
   (panelClose)="requestClose()"
 >
@@ -23,6 +24,7 @@
             class="sheet-input"
             formControlName="name"
             placeholder="Task name, e.g. Book train tickets"
+            data-initial-focus
             [attr.aria-invalid]="
               taskForm.controls.name.touched && taskForm.controls.name.invalid
             "
