@@ -132,21 +132,31 @@ async function selectProjectByName(
   );
 }
 
-async function openTaskComposer(page: Page): Promise<void> {
+// The composer is a dialog over the current view, whose own controls stay in
+// the page (inert), so composer fields are looked up inside the composer.
+async function openTaskComposer(page: Page): Promise<Locator> {
   await page.locator('button.fab-main').click();
   const composer = page.locator('app-task-composer');
-  await expect(page.getByLabel('Task name')).toBeVisible();
+  await expect(composer.getByLabel('Task name')).toBeVisible();
   await expectSharedSheetLayout(page, composer);
+
+  return composer;
+}
+
+async function expectSheetScaffold(host: Locator): Promise<Locator> {
+  const sheet = host.locator('.sheet-shell');
+  await expect(sheet).toBeVisible();
+  await expect(host.locator('.sheet-shell__panel-scroll')).toBeVisible();
+  await expect(host.locator('.sheet-shell__footer')).toHaveCount(1);
+
+  return sheet;
 }
 
 async function expectSharedSheetLayout(
   page: Page,
   host: Locator
 ): Promise<void> {
-  const sheet = host.locator('.sheet-shell');
-  await expect(sheet).toBeVisible();
-  await expect(host.locator('.sheet-shell__panel-scroll')).toBeVisible();
-  await expect(host.locator('.sheet-shell__footer')).toHaveCount(1);
+  const sheet = await expectSheetScaffold(host);
 
   // Composers open as a modal dialog centred over the current view.
   await expect(page.getByTestId('composer-dialog')).toHaveJSProperty(
@@ -329,10 +339,10 @@ test('adds task to inbox and keeps it after reload', async ({
 
   const initialCount = await inboxCount(page);
 
-  await openTaskComposer(page);
-  await page.getByLabel('Task name').fill(taskName);
-  await page.getByRole('button', { name: 'Save' }).click();
-  await expect(page.locator('app-task-composer')).toHaveCount(0);
+  const composer = await openTaskComposer(page);
+  await composer.getByLabel('Task name').fill(taskName);
+  await composer.getByRole('button', { name: 'Save' }).click();
+  await expect(composer).toHaveCount(0);
   await expect(taskCardByName(page, taskName)).toBeVisible();
   await expect.poll(() => inboxCount(page)).toBe(initialCount + 1);
 
@@ -597,12 +607,12 @@ test.describe('weekday day plan', () => {
     type: 'Scheduled' | 'Deadline',
     day: string
   ): Promise<void> {
-    await openTaskComposer(page);
-    await page.getByLabel('Task name').fill(name);
-    await page.getByRole('radio', { name: type }).check();
-    await page.getByLabel('Task date').fill(day);
-    await page.getByRole('button', { name: 'Save' }).click();
-    await expect(page.locator('app-task-composer')).toHaveCount(0);
+    const composer = await openTaskComposer(page);
+    await composer.getByLabel('Task name').fill(name);
+    await composer.getByRole('radio', { name: type }).check();
+    await composer.getByLabel('Task date').fill(day);
+    await composer.getByRole('button', { name: 'Save' }).click();
+    await expect(composer).toHaveCount(0);
   }
 
   test('splits a day into scheduled tasks and deadlines due that day and keeps a manual order', async ({
@@ -746,11 +756,14 @@ test('suspends a task with a resume time and separates it from active work', asy
   await expect(page.getByTestId('project-suspended-count')).toContainText(
     'Suspended: 0'
   );
-  card = taskCardByName(page, taskName);
-  await expect(card.locator('.task-card__check')).toBeVisible();
+  // The list stays in place behind the dialog, still showing suspended tasks
+  // only, so the task that is active again has left it.
+  await expect(taskCardByName(page, taskName)).toHaveCount(0);
 
   await page.reload();
   await expect(page.getByPlaceholder(/Search tasks/)).toBeVisible();
+  card = taskCardByName(page, taskName);
+  await expect(card.locator('.task-card__check')).toBeVisible();
   await page.getByRole('button', { name: 'Open notifications' }).click();
 
   const resumeNotification = page
@@ -1101,7 +1114,7 @@ test('keeps shared sheet tabs scrollable on mobile viewport', async ({
   const settings = page.locator('app-settings');
   const tabs = settings.locator('.sheet-shell__tabs');
 
-  await expectSharedSheetLayout(page, settings);
+  await expectSheetScaffold(settings);
   await expect(tabs).toBeVisible();
 
   const metrics = await tabs.evaluate((node) => ({
