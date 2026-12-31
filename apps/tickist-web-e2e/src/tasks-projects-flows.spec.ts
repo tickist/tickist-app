@@ -760,6 +760,15 @@ test('suspends a task with a resume time and separates it from active work', asy
   // only, so the task that is active again has left it.
   await expect(taskCardByName(page, taskName)).toHaveCount(0);
 
+  // The count is a toggle: a second click returns to the previous filter.
+  await page.getByTestId('project-suspended-count').click();
+  await expect(page.getByTestId('project-suspended-count')).toHaveAttribute(
+    'aria-pressed',
+    'false'
+  );
+  card = taskCardByName(page, taskName);
+  await expect(card.locator('.task-card__check')).toBeVisible();
+
   await page.reload();
   await expect(page.getByPlaceholder(/Search tasks/)).toBeVisible();
   card = taskCardByName(page, taskName);

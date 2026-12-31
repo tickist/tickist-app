@@ -64,6 +64,8 @@ export class ProjectHeaderComponent {
   }
 
   readonly filterOpen = signal(false);
+  /** Filter the suspended count returns to when it is switched off. */
+  private filterBeforeSuspended: FilterOption = 'not-done';
 
   readonly sortOptions: { label: string; value: SortOption }[] = [
     { label: 'priority ↓', value: 'priority-desc' },
@@ -91,7 +93,17 @@ export class ProjectHeaderComponent {
   }
 
   selectFilter(option: FilterOption): void {
+    if (option === 'suspended' && this.filter !== 'suspended') {
+      this.filterBeforeSuspended = this.filter;
+    }
+
     this.changeFilter.emit(option);
     this.filterOpen.set(false);
+  }
+
+  toggleSuspendedFilter(): void {
+    this.selectFilter(
+      this.filter === 'suspended' ? this.filterBeforeSuspended : 'suspended'
+    );
   }
 }

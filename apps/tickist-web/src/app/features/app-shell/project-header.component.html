@@ -17,7 +17,7 @@
         title="Show suspended tasks"
         [class.active]="filter === 'suspended'"
         [attr.aria-pressed]="filter === 'suspended'"
-        (click)="selectFilter('suspended')"
+        (click)="toggleSuspendedFilter()"
       >
         <app-icon name="pause" />
         Suspended: {{ suspendedCount }}

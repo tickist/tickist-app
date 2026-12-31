@@ -102,6 +102,43 @@ describe('ProjectHeaderComponent', () => {
 
     expect(changeFilter).toHaveBeenCalledWith('suspended');
   });
+
+  it('returns to the previous filter when the count is clicked again', () => {
+    const changeFilter = vi.fn();
+    fixture.componentInstance.changeFilter.subscribe(changeFilter);
+    fixture.componentRef.setInput('filter', 'all');
+    fixture.detectChanges();
+
+    const countButton = requiredElement(
+      fixtureHost(fixture),
+      '[data-testid="project-suspended-count"]',
+      HTMLButtonElement
+    );
+
+    countButton.click();
+    fixture.componentRef.setInput('filter', 'suspended');
+    fixture.detectChanges();
+    expect(countButton.getAttribute('aria-pressed')).toBe('true');
+
+    countButton.click();
+
+    expect(changeFilter).toHaveBeenLastCalledWith('all');
+  });
+
+  it('returns to open tasks when the suspended filter came from elsewhere', () => {
+    const changeFilter = vi.fn();
+    fixture.componentInstance.changeFilter.subscribe(changeFilter);
+    fixture.componentRef.setInput('filter', 'suspended');
+    fixture.detectChanges();
+
+    requiredElement(
+      fixtureHost(fixture),
+      '[data-testid="project-suspended-count"]',
+      HTMLButtonElement
+    ).click();
+
+    expect(changeFilter).toHaveBeenCalledWith('not-done');
+  });
 });
 
 function createProject(): Project {
